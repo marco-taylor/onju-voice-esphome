@@ -1,6 +1,7 @@
 from pathlib import Path
 import tempfile,subprocess
 source=Path('/config/onju-voice-assets/tetele-production/components/onju_wakenet/peak_trace.cpp').read_text()
+source=source.replace('namespace esphome::onju_wakenet::peak_trace {', 'namespace esphome::onju_wakenet::peak_trace { void dump();', 1)
 source='\n'.join(x for x in source.splitlines() if not x.startswith('#include'))
 preamble=r'''
 #include <cstdint>

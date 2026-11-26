@@ -53,7 +53,7 @@ int main(){using namespace esphome::onju_wakenet::peak_trace;
  isr=true;other=__wrap_heap_caps_malloc_base(1800,1);assert(data.requests==count);std::free(other);isr=false;
  assert(data.unwrapped==0);operational();assert(!active());finish(true);assert(status==2);assert(data.after.internal==190000);
  destroy_snapshot(false);std::free(a);std::free(b);std::free(d);destroy_snapshot(true);assert(destroy_done==1);
- auto peak=data.internal.size;begin(2);category(9);a=__wrap_heap_caps_malloc_base(30000,1);assert(data.internal.size==peak);std::free(a);finish(false);assert(status==2&&data.generation==1);
+ begin(2);assert(data.generation==2&&data.requests==0&&!operational_seen&&destroy_done==0);category(3);a=__wrap_heap_caps_malloc_base(4096,1);assert(data.internal.size==4096);std::free(a);operational();finish(true);assert(status==2);begin(3);assert(data.generation==2);
  // Isolated second fixture: abort retains failure and blocks subsequent measurement.
  data={};status=0;destroy_done=0;operational_seen=false;begin(3);assert(__wrap_heap_caps_malloc_base(777,1)==nullptr);finish(false);assert(status==3&&data.failed.size==777);
  printf("PASS peak engine: inactive/task/ISR/window filters, all-size failure, independent caps, pre-request snapshot, success maxima, abort retention, generation freeze; Data=%zu\n",sizeof(Data));

@@ -248,7 +248,11 @@ void WakeNet::worker(void*arg){
   self->diag("AFE_START_00_ENTRY",0,true);
   self->diag("AFE_START_01_MODEL_BLOB_FOUND",reinterpret_cast<intptr_t>(self->blob_));
   memory("AFE init begin");
-  if(heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<131072 || heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<65536 || heap_caps_get_free_size(MALLOC_CAP_SPIRAM)<4194304){self->diag("AFE_ERR_MEMORY_PRE",0,true);goto cleanup;}
+  // ESP-SR 2.6.2/S3 hardware peak: 4096 B INTERNAL, 1600 B DMA.
+  // 32 KiB keeps 8x the observed INTERNAL request (28 KiB headroom); total
+  // heap/PSRAM and the independent post-create reserve remain unchanged.
+  // This is a conservative test guard, not a guarantee against fragmentation.
+  if(heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<131072 || heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<32768 || heap_caps_get_free_size(MALLOC_CAP_SPIRAM)<4194304){self->diag("AFE_ERR_MEMORY_PRE",0,true);goto cleanup;}
   self->diag("AFE_START_08_MEMORY_PRECHECK_PASS",0,true);
   if(self->stop_requested_.load()){self->diag("AFE_ERR_CANCELLED_BEFORE_INIT");goto cleanup;}
   peak_trace::begin(self->start_diag_.generation.load());

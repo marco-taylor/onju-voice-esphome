@@ -24,6 +24,10 @@ async def to_code(config):
   esp32.add_idf_component(name=name,ref=version)
  ota.request_ota_state_listeners()
  cg.add_define('USE_ONJU_WAKENET')
+ cg.add_define('USE_ONJU_PEAK_TRACE')
+ esp32.add_idf_sdkconfig_option('CONFIG_HEAP_USE_HOOKS', True)
+ for symbol in ['heap_caps_malloc_base','heap_caps_calloc_base','heap_caps_realloc_base','heap_caps_aligned_alloc_base']:
+  cg.add_build_flag('-Wl,--wrap='+symbol)
  cg.add_global(cg.RawStatement('alignas(16) static const uint8_t onju_wakenet_two_blob[] = {'+','.join(f'0x{x:02x}' for x in data)+'};'))
  var=cg.new_Pvariable(config[CONF_ID]);await cg.register_component(var,config)
  cg.add(var.set_model_blob(cg.RawExpression('onju_wakenet_two_blob'),len(data)))

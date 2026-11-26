@@ -1,4 +1,4 @@
-"""Acknowledged NS control; persistence belongs to the AFE consumer, not an optimistic switch."""
+"""NS uses native runtime acknowledgement; VAD is a persistent next-boot wish."""
 from esphome import codegen as cg, config_validation as cv
 from esphome.components import switch
 from esphome.const import CONF_ID, ENTITY_CATEGORY_CONFIG

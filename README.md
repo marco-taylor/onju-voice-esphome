@@ -104,3 +104,16 @@ Espressif SDK/model notices are retained in
 on Espressif products subject to retaining notices; it grants no separate
 wakeword trademark rights. The bootstrap downloads official model files from
 the exact pinned source; no alternative model source is used.
+
+## VAD start configuration
+
+The current experimental candidate keeps VADNet1 Medium in the firmware.
+The **Voice Activity Detection** switch stores the desired state for the next
+device boot (default OFF). **VAD Restart Required** reports whether that wish
+differs from the state selected at the current boot. Changing the switch does
+not restart the device, microphone or AFE.
+
+With VAD selected OFF at boot, AFE does not create the VAD model or its working
+buffers. With ON, VADNet1 is created and enabled. Assist/TTS, mute and listening
+recovery keep the same boot selection until the device is explicitly restarted.
+Noise Suppression remains independently runtime-switchable through NSNet2.

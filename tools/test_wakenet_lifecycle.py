@@ -33,7 +33,8 @@ inline SemaphoreHandle_t xSemaphoreCreateBinaryStatic(StaticSemaphore_t*p){retur
 inline int xSemaphoreGive(SemaphoreHandle_t p){std::lock_guard<std::mutex>g(p->mutex);p->signaled=true;p->cv.notify_one();return pdTRUE;}
 inline int xSemaphoreTake(SemaphoreHandle_t p,uint32_t ticks){std::unique_lock<std::mutex>l(p->mutex);if(ticks==portMAX_DELAY)p->cv.wait(l,[&]{return p->signaled;});if(!p->signaled)return 0;p->signaled=false;return pdTRUE;}
 inline std::atomic<int> fetch_invocations{0},injected_fetch_error{0},feed_result{1};inline bool null_fetch=false;
-inline int vad_enable_result=1,vad_disable_result=0;
+inline int vad_enable_result=1,vad_disable_result=0,vad_enables=0,vad_disables=0;
+inline std::vector<bool> created_vad;
 inline int ns_enable_result=1,ns_disable_result=0,ns_enables=0,ns_disables=0;
 inline int detect_result=1;inline bool fail_create=false,can_deallocate=true;
 inline std::atomic<int> target_id{1},feed_count{0},fetch_count{0},adds{0};inline int add_result=3;inline bool bad_format=false,missing_model=false;
@@ -69,20 +70,20 @@ template<typename...Ts>struct Action{virtual void play(const Ts &...)=0;};
 namespace microphone{struct Info{int get_sample_rate(){return 16000;}int get_bits_per_sample(){return 16;}int get_channels(){return 1;}};class MicrophoneSource{public:bool muted=false,defer_running=false;int starts=0,stops=0;std::function<void(const std::vector<uint8_t>&)> cb;Info get_audio_stream_info(){return {};}bool is_muted(){return muted;}bool is_running(){return starts>stops&&!defer_running;}void start(){starts++;}void stop(){stops++;}template<typename F>void add_data_callback(F f){cb=f;}};}
 namespace ring_buffer{class RingBuffer{std::mutex m;std::vector<uint8_t>d;size_t cap;public:explicit RingBuffer(size_t n):cap(n){}static std::shared_ptr<RingBuffer>create(size_t n){return std::make_shared<RingBuffer>(n);}size_t available(){std::lock_guard<std::mutex>l(m);return d.size();}size_t free(){std::lock_guard<std::mutex>l(m);return cap-d.size();}void reset(){std::lock_guard<std::mutex>l(m);d.clear();}size_t write(void*p,size_t n){std::lock_guard<std::mutex>l(m);auto*b=(uint8_t*)p;d.insert(d.end(),b,b+n);return n;}size_t read(void*p,size_t n,int){std::lock_guard<std::mutex>l(m);n=std::min(n,d.size());memcpy(p,d.data(),n);d.erase(d.begin(),d.begin()+n);return n;}};}
 }
-struct srmodel_list_t{int num;char**model_name;};struct esp_afe_sr_data_t{};
+struct srmodel_list_t{int num;char**model_name;};struct esp_afe_sr_data_t{bool vad_loaded=false;};
 struct afe_config_t{bool aec_init,se_init,ns_init,vad_init,agc_init,wakenet_init;char*ns_model_name;char*vad_model_name;int afe_ns_mode;char*wakenet_model_name;char*wakenet_model_name_2;int wakenet_mode,memory_alloc_mode;float afe_linear_gain;bool fixed_first_channel,fixed_output_channel,output_playback_channel;int afe_ringbuf_size;bool debug_init;struct{int mic_num,ref_num,total_ch_num,sample_rate;}pcm_config;};
 enum{AFE_NS_MODE_NET,AFE_TYPE_SR,AFE_MODE_LOW_COST,DET_MODE_90,AFE_MEMORY_ALLOC_MORE_PSRAM,WAKENET_DETECTED};
 struct afe_fetch_result_t{int ret_value,wakeup_state,wakenet_model_index,wake_word_index;int vad_state=0;};
 struct esp_afe_sr_iface_t{esp_afe_sr_data_t*(*create_from_config)(afe_config_t*);int(*add_wakenet_model)(esp_afe_sr_data_t*,const char*);int(*get_feed_chunksize)(esp_afe_sr_data_t*);int(*get_feed_channel_num)(esp_afe_sr_data_t*);int(*get_fetch_channel_num)(esp_afe_sr_data_t*);int(*get_samp_rate)(esp_afe_sr_data_t*);int(*get_fetch_chunksize)(esp_afe_sr_data_t*);int(*feed)(esp_afe_sr_data_t*,int16_t*);afe_fetch_result_t*(*fetch_with_delay)(esp_afe_sr_data_t*,int);void(*destroy)(esp_afe_sr_data_t*);int(*reset_wakenet_threshold)(esp_afe_sr_data_t*,int);int(*enable_ns)(esp_afe_sr_data_t*);int(*disable_ns)(esp_afe_sr_data_t*);int(*enable_vad)(esp_afe_sr_data_t*);int(*disable_vad)(esp_afe_sr_data_t*);};
 inline esp_afe_sr_data_t md;
-inline esp_afe_sr_data_t*create_fake(afe_config_t*c){creates++;assert(c->wakenet_init&&!c->aec_init&&c->vad_init&&!strcmp(c->vad_model_name,"vadnet1_medium")&&c->ns_init&&c->afe_ns_mode==AFE_NS_MODE_NET&&!strcmp(c->ns_model_name,"nsnet2")&&!c->agc_init&&!c->se_init);assert(!strcmp(c->wakenet_model_name,"wn10_alexa")&&!strcmp(c->wakenet_model_name_2,"wn10_de_halloesp"));return fail_create?nullptr:&md;}
+inline esp_afe_sr_data_t*create_fake(afe_config_t*c){creates++;created_vad.push_back(c->vad_init);md.vad_loaded=c->vad_init;assert((c->vad_init&&c->vad_model_name&&!strcmp(c->vad_model_name,"vadnet1_medium"))||(!c->vad_init&&!c->vad_model_name));assert(c->wakenet_init&&!c->aec_init&&c->ns_init&&c->afe_ns_mode==AFE_NS_MODE_NET&&!strcmp(c->ns_model_name,"nsnet2")&&!c->agc_init&&!c->se_init);assert(!strcmp(c->wakenet_model_name,"wn10_alexa")&&!strcmp(c->wakenet_model_name_2,"wn10_de_halloesp"));return fail_create?nullptr:&md;}
 inline int add_fake(esp_afe_sr_data_t*,const char*n){assert(false && "No third-model registration allowed");return -1;}
 inline int samples_fake(esp_afe_sr_data_t*){return input_samples;}inline int channels_fake(esp_afe_sr_data_t*){return bad_format?2:1;}inline int rate_fake(esp_afe_sr_data_t*){return input_rate;}
 inline int feed_fake(esp_afe_sr_data_t*,int16_t*){if(feed_result<=0)return feed_result.load();feed_count++;return 1;}
 inline afe_fetch_result_t*fetch_fake(esp_afe_sr_data_t*,int){static afe_fetch_result_t r;fetch_invocations++;if(null_fetch)return nullptr;if(int e=injected_fetch_error.exchange(0)){r={e,0,0,0};return &r;}std::this_thread::sleep_for(std::chrono::milliseconds(1));if(fetch_count>=feed_count){r={ESP_FAIL,0,0,0};return &r;}fetch_count++;r={0,target_id>0?WAKENET_DETECTED:0,target_id.load(),1};return &r;}
 inline void destroy_fake(esp_afe_sr_data_t*){destroys++;}
 inline int reset_fake(esp_afe_sr_data_t*,int id){assert(id==1||id==2);return missing_model&&id==2?-1:1;}
-inline esp_afe_sr_iface_t iface={create_fake,add_fake,samples_fake,channels_fake,channels_fake,rate_fake,samples_fake,feed_fake,fetch_fake,destroy_fake,reset_fake,[](esp_afe_sr_data_t*){ns_enables++;return ns_enable_result;},[](esp_afe_sr_data_t*){ns_disables++;return ns_disable_result;},[](esp_afe_sr_data_t*){return vad_enable_result;},[](esp_afe_sr_data_t*){return vad_disable_result;}};
+inline esp_afe_sr_iface_t iface={create_fake,add_fake,samples_fake,channels_fake,channels_fake,rate_fake,samples_fake,feed_fake,fetch_fake,destroy_fake,reset_fake,[](esp_afe_sr_data_t*){ns_enables++;return ns_enable_result;},[](esp_afe_sr_data_t*){ns_disables++;return ns_disable_result;},[](esp_afe_sr_data_t*p){assert(p->vad_loaded);vad_enables++;return vad_enable_result;},[](esp_afe_sr_data_t*p){assert(p->vad_loaded);vad_disables++;return vad_disable_result;}};
 extern "C" inline srmodel_list_t*srmodel_load(const void*){loads++;static char a[]="wn10_alexa",b[]="wn10_de_halloesp",c[]="nsnet2",d[]="vadnet1_medium";static char*n[]={a,b,c,d};static srmodel_list_t l{4,n};return &l;}
 extern "C" inline void esp_srmodel_deinit(srmodel_list_t*){frees++;}
 extern "C" inline afe_config_t*afe_config_init(const char*f,srmodel_list_t*m,int,int){assert(!strcmp(f,"M")&&m->num==4);return new afe_config_t{};}
@@ -106,20 +107,41 @@ alignas(16) uint8_t blob[1024]{};
 struct Rig{microphone::MicrophoneSource mic;bool allowed=true;WakeNet w;Rig(){feed_count=0;fetch_count=0;w.set_model_blob(blob,sizeof(blob));w.set_microphone_source(&mic);w.set_can_listen([&]{return allowed;});w.setup();}void pump(bool audio=true){w.loop();if(audio&&w.is_detecting_wake_word()){std::vector<uint8_t>d(256,1);mic.cb(d);}std::this_thread::sleep_for(std::chrono::milliseconds(2));}void finish(){for(int i=0;i<1000&&w.is_running();i++)pump();assert(!w.is_running());}~Rig(){if(w.is_running()){w.stop();finish();}}};
 int main(){
  stored.clear();
- // VAD defaults OFF; independent preference and runtime acknowledgement across all combinations.
- for(bool vad:{false,true})for(bool ns:{false,true}){
-  stored.clear();stored[0x56414431]=vad;stored[0x4E534E32]=ns;
-  {Rig r;VoiceActivityDetectionSwitch vs;NoiseSuppressionSwitch nswitch;vs.set_parent(&r.w);nswitch.set_parent(&r.w);assert(r.w.vad_requested_==vad&&r.w.ns_requested_==ns);target_id=0;r.w.start();for(int i=0;i<30;i++)r.pump();assert(vs.has_state&&vs.state==vad&&nswitch.state==ns);int c=creates,starts=r.mic.starts;
-   for(bool on:{false,true,false,true,false,true}){vs.control(on);for(int i=0;i<30;i++)r.pump();assert(vs.state==on&&nswitch.state==ns&&r.w.ns_requested_==ns&&creates==c&&r.mic.starts==starts);}
-   nswitch.control(!ns);for(int i=0;i<30;i++)r.pump();assert(vs.state&&r.w.vad_requested_&&nswitch.state==!ns);nswitch.control(ns);for(int i=0;i<30;i++)r.pump();assert(vs.state&&nswitch.state==ns);
-   vad_disable_result=-1;vs.control(false);for(int i=0;i<30;i++)r.pump();assert(vs.state&&r.w.vad_applied_==1&&!r.w.failed_);vad_disable_result=0;vs.control(false);for(int i=0;i<30;i++)r.pump();assert(!vs.state);vs.control(true);for(int i=0;i<30;i++)r.pump();
-   int saved=saves;vs.control(true);for(int i=0;i<10;i++)r.pump();assert(saves==saved);
-   r.mic.muted=true;r.w.loop();r.finish();r.mic.muted=false;r.allowed=false;r.w.start();assert(!r.w.is_running());r.allowed=true;r.w.start();for(int i=0;i<30;i++)r.pump();assert(vs.state&&nswitch.state==ns);r.w.stop();r.finish();
-   r.w.start();for(int i=0;i<30;i++)r.pump();assert(r.w.vad_applied_==1&&r.w.ns_applied_==int(ns));r.w.stop();r.finish();}
-  {Rig r;assert(r.w.vad_requested_&&r.w.ns_requested_==ns);}
+ // A-F: same boot snapshot through desired-state changes and every AFE recreate.
+ for(bool boot:{false,true})for(bool ns:{false,true}){
+  stored.clear();stored[0x56414431]=boot;stored[0x4E534E32]=ns;
+  {Rig r;VoiceActivityDetectionSwitch vs;NoiseSuppressionSwitch nswitch;vs.set_parent(&r.w);nswitch.set_parent(&r.w);target_id=0;
+   r.w.loop();assert(vs.has_state&&vs.state==boot&&!r.w.is_vad_restart_required()&&r.w.is_vad_boot_loaded()==boot);
+   int ve=vad_enables,vd=vad_disables;r.w.start();for(int i=0;i<30;i++)r.pump();
+   assert(created_vad.back()==boot&&r.w.vad_applied_==int(boot)&&vad_enables==ve+int(boot)&&vad_disables==vd&&nswitch.state==ns);
+   int c=creates,starts=r.mic.starts,writes=saves;
+   vs.control(!boot);for(int i=0;i<30;i++)r.pump();
+   assert(vs.state==!boot&&r.w.vad_requested_==!boot&&r.w.is_vad_boot_loaded()==boot&&r.w.is_vad_restart_required());
+   assert(creates==c&&r.mic.starts==starts&&r.w.vad_applied_==int(boot)&&vad_enables==ve+int(boot)&&vad_disables==vd&&saves==writes+1);
+   // Identical desired state writes nothing; changing back clears restart_required.
+   vs.control(!boot);r.w.loop();assert(saves==writes+1);
+   vs.control(boot);r.w.loop();assert(!r.w.is_vad_restart_required()&&vs.state==boot&&saves==writes+2);
+   vs.control(!boot);r.w.loop();assert(r.w.is_vad_restart_required());
+   // NS remains runtime-switchable and does not affect either VAD state.
+   nswitch.control(!ns);for(int i=0;i<30;i++)r.pump();assert(nswitch.state==!ns&&vs.state==!boot&&r.w.is_vad_boot_loaded()==boot);
+   nswitch.control(ns);for(int i=0;i<30;i++)r.pump();assert(nswitch.state==ns&&r.w.is_vad_restart_required());
+   // TTS/Assist and Mute/OFF use the existing stop/start lifecycle.
+   for(int cycle=0;cycle<3;cycle++){
+    r.w.stop();r.finish();if(cycle==1){r.mic.muted=true;r.w.start();assert(!r.w.is_running());r.mic.muted=false;}
+    if(cycle==2){r.allowed=false;r.w.start();assert(!r.w.is_running());r.allowed=true;}
+    r.w.start();for(int i=0;i<30;i++)r.pump();
+    assert(created_vad.back()==boot&&r.w.is_vad_boot_loaded()==boot&&r.w.vad_applied_==int(boot)&&r.w.is_vad_restart_required()&&vs.state==!boot&&nswitch.state==ns);
+   }
+   assert(vad_enables==ve+4*int(boot)&&vad_disables==vd);
+   // Leave the opposite desired state persisted; no reboot was performed in this Rig.
+  }
+  // A new Rig represents a real device boot and now adopts the saved wish.
+  {Rig r;assert(r.w.vad_requested_==!boot&&r.w.is_vad_boot_loaded()==!boot&&!r.w.is_vad_restart_required());target_id=0;r.w.start();for(int i=0;i<30;i++)r.pump();assert(created_vad.back()==!boot&&r.w.vad_applied_==int(!boot)&&r.w.ns_requested_==ns);}
  }
- stored.clear();{Rig r;assert(!r.w.vad_requested_&&r.w.ns_requested_);}
- stored[0x56414431]=7;{Rig r;assert(!r.w.vad_requested_);}
+ stored.clear();{Rig r;assert(!r.w.vad_requested_&&!r.w.is_vad_boot_loaded()&&r.w.ns_requested_);}
+ stored[0x56414431]=7;{Rig r;assert(!r.w.vad_requested_&&!r.w.is_vad_boot_loaded());}
+ // A real native VAD enable error with boot-loaded ON remains fail-closed.
+ stored[0x56414431]=1;{Rig r;vad_enable_result=-1;r.w.start();r.finish();assert(r.w.failed_&&r.mic.starts==0);vad_enable_result=1;}
  stored.clear();
 
  // NS is default ON, acknowledged only after native init; switching happens at feed boundaries.

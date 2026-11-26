@@ -481,6 +481,13 @@ esp32_touch:
   denoise_cap_level: L0
 
 binary_sensor:
+  - platform: template
+    name: VAD Restart Required
+    id: vad_restart_required
+    entity_category: diagnostic
+    device_class: problem
+    icon: mdi:restart-alert
+    lambda: return id(wakenet).is_vad_restart_required();
   - platform: esp32_touch
     id: volume_down
     pin: GPIO4

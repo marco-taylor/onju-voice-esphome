@@ -31,6 +31,8 @@ class WakeNet final : public Component, public ota::OTAGlobalStateListener {
   void set_active_words(const std::vector<std::string> &words);
   void set_noise_suppression(bool enabled);
   void set_voice_activity_detection(bool enabled);
+  bool is_vad_restart_required()const{return vad_requested_.load()!=vad_boot_loaded_;}
+  bool is_vad_boot_loaded()const{return vad_boot_loaded_;}
   void set_vad_switch(switch_::Switch *value){vad_switch_=value;}
   void set_noise_suppression_switch(switch_::Switch *value){ns_switch_=value;}
   void set_enabled(bool enabled){set_active_words(enabled?std::vector<std::string>{"alexa"}:std::vector<std::string>{});}
@@ -58,7 +60,9 @@ class WakeNet final : public Component, public ota::OTAGlobalStateListener {
   switch_::Switch *vad_switch_{nullptr};
   std::atomic<bool> vad_requested_{false},vad_ack_pending_{false};
   std::atomic<int> vad_applied_{-1},vad_state_{-1};
-  std::atomic<uint32_t> vad_request_version_{0},vad_transitions_{0};
+  // Captured once in setup; every AFE create in this boot uses this snapshot.
+  bool vad_boot_loaded_{false};
+  std::atomic<uint32_t> vad_transitions_{0};
   ESPPreferenceObject ns_preference_;
   switch_::Switch *ns_switch_{nullptr};
   std::atomic<bool> ns_requested_{true},ns_ack_pending_{false};

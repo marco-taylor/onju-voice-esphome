@@ -49,7 +49,9 @@ void WakeNet::setup(){
   vad_preference_=global_preferences->make_preference<uint8_t>(0x56414431,true);
   uint8_t vad=0;
   if(vad_preference_.load(&vad)&&vad<=1)vad_requested_=vad;
-  ESP_LOGI(TAG,"VAD restored requested=%s; publication waits for native confirmation",YESNO(vad_requested_.load()));
+  vad_boot_loaded_=vad_requested_.load();
+  vad_ack_pending_=true;
+  ESP_LOGI(TAG,"VAD boot-loaded=%s desired=%s; changes require device restart",YESNO(vad_boot_loaded_),YESNO(vad_requested_.load()));
   ns_preference_=global_preferences->make_preference<uint8_t>(0x4E534E32,true);
   uint8_t ns=1;
   if(ns_preference_.load(&ns)&&ns<=1)ns_requested_=ns;
@@ -67,9 +69,10 @@ void WakeNet::setup(){
 }
 void WakeNet::set_voice_activity_detection(bool enabled){
   const bool changed=vad_requested_.exchange(enabled)!=enabled;
-  if(!changed&&vad_applied_.load()==int(enabled))return;
+  if(!changed)return;
   if(changed){const uint8_t stored=enabled?1:0;vad_preference_.save(&stored);}
-  vad_request_version_.fetch_add(1);
+  vad_ack_pending_=true;
+  ESP_LOGI(TAG,"VAD desired=%s boot-loaded=%s restart_required=%s; no runtime reconfiguration",YESNO(enabled),YESNO(vad_boot_loaded_),YESNO(is_vad_restart_required()));
 }
 void WakeNet::set_noise_suppression(bool enabled){
   const bool changed=ns_requested_.exchange(enabled)!=enabled;
@@ -104,8 +107,8 @@ void WakeNet::start(){
 }
 void WakeNet::stop(){cancelled_=true;accepting_=false;stop_requested_=true;if(feed_signal_)xSemaphoreGive(feed_signal_);if(state_!=STOPPED)state_=STOPPING;}
 void WakeNet::loop(){
-  // ESPHome entities are published only on the main loop, after native acknowledgement.
-  if(vad_ack_pending_.exchange(false)&&vad_switch_&&vad_applied_.load()>=0)vad_switch_->publish_state(vad_applied_.load()==1);
+  // VAD publishes the persistent next-boot wish; NS still waits for native acknowledgement.
+  if(vad_ack_pending_.exchange(false)&&vad_switch_)vad_switch_->publish_state(vad_requested_.load());
   if(ns_ack_pending_.exchange(false)&&ns_switch_&&ns_applied_.load()>=0)ns_switch_->publish_state(ns_applied_.load()==1);
   if(state_==STOPPED)return;
   if(source_->is_running()&&!diag_mic_running_.exchange(true))diag("AFE_START_19_MIC_RUNNING");
@@ -168,7 +171,6 @@ void WakeNet::worker(void*arg){
   auto*self=static_cast<WakeNet*>(arg);srmodel_list_t*models=nullptr;afe_config_t*cfg=nullptr;
   const esp_afe_sr_iface_t*iface=nullptr;esp_afe_sr_data_t*data=nullptr;bool feeder_created=false;
   bool wait_for_feed=true,fetch_enabled=false,no_data_reported=false;
-  uint32_t vad_last_attempt=UINT32_MAX;
   self->diag("AFE_START_00_ENTRY",0,true);
   self->diag("AFE_START_01_MODEL_BLOB_FOUND",reinterpret_cast<intptr_t>(self->blob_));
   memory("AFE init begin");
@@ -186,14 +188,14 @@ void WakeNet::worker(void*arg){
   self->diag("AFE_START_05_MODEL_METADATA_SLOTS_VALID",models->num);
   cfg=afe_config_init("M",models,AFE_TYPE_SR,AFE_MODE_LOW_COST);self->diag("AFE_START_06_AFE_CONFIG_RETURN",reinterpret_cast<intptr_t>(cfg));if(!cfg){self->diag("AFE_ERR_AFE_CONFIG",0,true);goto cleanup;}
   // Existing ADF/DC/gain delivers one 16-kHz s16 microphone; no playback reference exists.
-  cfg->aec_init=false;cfg->se_init=false;cfg->ns_init=true;cfg->afe_ns_mode=AFE_NS_MODE_NET;cfg->ns_model_name=models->model_name[2];cfg->vad_init=true;cfg->vad_model_name=models->model_name[3];cfg->agc_init=false;
+  cfg->aec_init=false;cfg->se_init=false;cfg->ns_init=true;cfg->afe_ns_mode=AFE_NS_MODE_NET;cfg->ns_model_name=models->model_name[2];cfg->vad_init=self->vad_boot_loaded_;cfg->vad_model_name=self->vad_boot_loaded_?models->model_name[3]:nullptr;cfg->agc_init=false;
   cfg->wakenet_init=true;cfg->wakenet_model_name=models->model_name[0];cfg->wakenet_model_name_2=models->model_name[1];
   cfg->wakenet_mode=DET_MODE_90;cfg->memory_alloc_mode=AFE_MEMORY_ALLOC_MORE_PSRAM;
   cfg->afe_linear_gain=1.0f;cfg->fixed_first_channel=true;cfg->fixed_output_channel=true;cfg->output_playback_channel=false;
   cfg->afe_ringbuf_size=16;cfg->debug_init=false;
   cfg=afe_config_check(cfg);
   if(cfg){self->diag("AFE_CONFIG_FLAGS",(cfg->aec_init?1:0)|(cfg->se_init?2:0)|(cfg->ns_init?4:0)|(cfg->vad_init?8:0)|(cfg->agc_init?16:0)|(cfg->wakenet_init?32:0));self->diag("AFE_INPUT_RATE",cfg->pcm_config.sample_rate);self->diag("AFE_INPUT_COUNTS",(cfg->pcm_config.mic_num<<16)|(cfg->pcm_config.ref_num<<8)|cfg->pcm_config.total_ch_num);}
-  if(!cfg || cfg->aec_init||cfg->se_init||!cfg->ns_init||cfg->afe_ns_mode!=AFE_NS_MODE_NET||!cfg->ns_model_name||std::string(cfg->ns_model_name)!="nsnet2"||!cfg->vad_init||!cfg->vad_model_name||std::string(cfg->vad_model_name)!="vadnet1_medium"||cfg->agc_init||cfg->pcm_config.mic_num!=1||cfg->pcm_config.ref_num!=0||cfg->pcm_config.total_ch_num!=1||cfg->pcm_config.sample_rate!=16000){self->diag("AFE_ERR_INPUT_FORMAT",0,true);goto cleanup;}
+  if(!cfg || cfg->aec_init||cfg->se_init||!cfg->ns_init||cfg->afe_ns_mode!=AFE_NS_MODE_NET||!cfg->ns_model_name||std::string(cfg->ns_model_name)!="nsnet2"||cfg->vad_init!=self->vad_boot_loaded_||(self->vad_boot_loaded_&&(!cfg->vad_model_name||std::string(cfg->vad_model_name)!="vadnet1_medium"))||cfg->agc_init||cfg->pcm_config.mic_num!=1||cfg->pcm_config.ref_num!=0||cfg->pcm_config.total_ch_num!=1||cfg->pcm_config.sample_rate!=16000){self->diag("AFE_ERR_INPUT_FORMAT",0,true);goto cleanup;}
   self->diag("AFE_START_07_INPUT_FORMAT_VALID",cfg->pcm_config.total_ch_num);
   iface=esp_afe_handle_from_config(cfg);self->diag("AFE_INTERFACE_RETURN",reinterpret_cast<intptr_t>(iface));if(!iface){self->diag("AFE_ERR_AFE_INTERFACE",0,true);goto cleanup;}
   self->diag("AFE_START_09_AFE_CREATE_BEGIN",0,true);
@@ -209,10 +211,16 @@ void WakeNet::worker(void*arg){
     self->ns_applied_=result;self->ns_ack_pending_=true;
   }
   {
-    const bool wanted=self->vad_requested_.load();
-    const int result=wanted?iface->enable_vad(data):iface->disable_vad(data);
-    if(self->diag_result("AFE_VAD_APPLIED_NATIVE",result)!=int(wanted)){self->diag("AFE_ERR_VAD_CONTROL",result,true);goto cleanup;}
-    self->vad_applied_=result;self->vad_ack_pending_=true;
+    // No VAD control API is valid without a VAD instance. A changed HA wish
+    // must not alter the boot snapshot, including after Assist/TTS recovery.
+    if(self->vad_boot_loaded_){
+      const int result=iface->enable_vad(data);
+      if(self->diag_result("AFE_VAD_APPLIED_NATIVE",result)!=1){self->diag("AFE_ERR_VAD_CONTROL",result,true);goto cleanup;}
+      self->vad_applied_=1;
+    }else{
+      self->vad_applied_=0;
+      self->diag("AFE_VAD_NOT_CREATED",0,true);
+    }
   }
   // Both native configuration slots are used; no dynamic model registration.
   memory("AFE two WakeNet10 models loaded");
@@ -238,18 +246,6 @@ void WakeNet::worker(void*arg){
       if(!self->first_feed_done_.load())continue;
       wait_for_feed=false;
       if(!fetch_enabled){self->diag("AFE_FETCH_ENABLED");fetch_enabled=true;}
-    }
-    // VAD runs in vendor fetch, so control/reset belongs to this worker, never the feeder.
-    const uint32_t vad_version=self->vad_request_version_.load();
-    if(vad_version!=vad_last_attempt){
-      vad_last_attempt=vad_version;
-      const bool wanted=self->vad_requested_.load();
-      if(self->vad_applied_.load()!=int(wanted)){
-        const int result=wanted?iface->enable_vad(data):iface->disable_vad(data);
-        if(result==int(wanted))self->vad_applied_=result;
-        ESP_LOGI(TAG,"VAD runtime requested=%s native=%d applied=%d before_fetch=%u",YESNO(wanted),result,self->vad_applied_.load(),unsigned(self->inferences_.load()));
-        self->vad_ack_pending_=true;
-      }
     }
     xSemaphoreTake(self->feed_signal_,0); // Discard stale feed notification before this read.
     const int64_t begin=esp_timer_get_time();auto*result=iface->fetch_with_delay(data,pdMS_TO_TICKS(100));
@@ -288,7 +284,7 @@ cleanup:
 }
 void WakeNet::dump_config(){
   dump_diag();
-  ESP_LOGCONFIG(TAG,"VAD requested=%s confirmed=%d state=%d transitions=%u; bypass retains allocations",YESNO(vad_requested_.load()),vad_applied_.load(),vad_state_.load(),unsigned(vad_transitions_.load()));
+  ESP_LOGCONFIG(TAG,"VAD desired=%s boot_loaded=%s active=%d restart_required=%s state=%d transitions=%u; changes apply after device restart",YESNO(vad_requested_.load()),YESNO(vad_boot_loaded_),vad_applied_.load(),YESNO(is_vad_restart_required()),vad_state_.load(),unsigned(vad_transitions_.load()));
   ESP_LOGCONFIG(TAG,"NS requested=%s confirmed=%d; runtime bypass retains allocations",YESNO(ns_requested_.load()),ns_applied_.load());
   ESP_LOGCONFIG(TAG,"AFE WakeNet10 Alexa + Hallo ESP + NSNet2; blob=%u mask=%u listening=%s PCM=%u feed=%u fetch=%u detect=%u drops=%u fetch_wait_max_us=%u",unsigned(blob_size_),unsigned(active_mask_.load()),YESNO(is_detecting_wake_word()),unsigned(audio_bytes_.load()),unsigned(feeds_.load()),unsigned(inferences_.load()),unsigned(detections_.load()),unsigned(drops_.load()),unsigned(inference_max_us_.load()));
 }

@@ -894,6 +894,11 @@ script:
 
 switch:
   - platform: onju_wakenet
+    type: voice_activity_detection
+    name: Voice Activity Detection
+    id: voice_activity_detection
+    onju_wakenet_id: wakenet
+  - platform: onju_wakenet
     name: Noise Suppression
     id: noise_suppression
     onju_wakenet_id: wakenet

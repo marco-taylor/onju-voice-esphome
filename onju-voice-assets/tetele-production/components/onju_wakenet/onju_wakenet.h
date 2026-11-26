@@ -30,6 +30,8 @@ class WakeNet final : public Component, public ota::OTAGlobalStateListener {
   void set_on_enabled(std::function<void()> fn){on_enabled_=std::move(fn);}
   void set_active_words(const std::vector<std::string> &words);
   void set_noise_suppression(bool enabled);
+  void set_voice_activity_detection(bool enabled);
+  void set_vad_switch(switch_::Switch *value){vad_switch_=value;}
   void set_noise_suppression_switch(switch_::Switch *value){ns_switch_=value;}
   void set_enabled(bool enabled){set_active_words(enabled?std::vector<std::string>{"alexa"}:std::vector<std::string>{});}
   bool word_enabled(size_t index)const{return index<2 && (active_mask_.load()&(1U<<index));}
@@ -52,6 +54,11 @@ class WakeNet final : public Component, public ota::OTAGlobalStateListener {
   std::function<bool()> can_listen_;std::function<void()> on_enabled_;
   std::shared_ptr<ring_buffer::RingBuffer> ring_;StaticTask task_,feed_task_;
   ESPPreferenceObject preference_;std::atomic<uint8_t> active_mask_{1};
+  ESPPreferenceObject vad_preference_;
+  switch_::Switch *vad_switch_{nullptr};
+  std::atomic<bool> vad_requested_{false},vad_ack_pending_{false};
+  std::atomic<int> vad_applied_{-1},vad_state_{-1};
+  std::atomic<uint32_t> vad_request_version_{0},vad_transitions_{0};
   ESPPreferenceObject ns_preference_;
   switch_::Switch *ns_switch_{nullptr};
   std::atomic<bool> ns_requested_{true},ns_ack_pending_{false};
@@ -72,6 +79,13 @@ class NoiseSuppressionSwitch final : public switch_::Switch {
   void set_parent(WakeNet *parent){parent_=parent;parent_->set_noise_suppression_switch(this);}
  protected:
   void write_state(bool value) override {parent_->set_noise_suppression(value);}
+  WakeNet *parent_{nullptr};
+};
+class VoiceActivityDetectionSwitch final : public switch_::Switch {
+ public:
+  void set_parent(WakeNet *parent){parent_=parent;parent_->set_vad_switch(this);}
+ protected:
+  void write_state(bool value) override {parent_->set_voice_activity_detection(value);}
   WakeNet *parent_{nullptr};
 };
 template<typename... Ts>class StartAction:public Action<Ts...>{public:explicit StartAction(WakeNet*p):parent_(p){}void play(const Ts &...x)override{parent_->start();}protected:WakeNet*parent_;};

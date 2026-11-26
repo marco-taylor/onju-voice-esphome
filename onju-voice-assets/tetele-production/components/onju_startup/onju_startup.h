@@ -21,6 +21,7 @@ class WakeWordStartup : public Component {
   void request_start(const char *reason) {
     // Called before TemplateSwitch optimistic publish as well: evaluate only later, in loop().
     if (this->armed_) return;
+    this->diag_reason_ = reason;
     this->wakenet_->diag("STARTUP_REQUEST");
     this->armed_ = true;
     this->attempts_ = 0;
@@ -65,7 +66,7 @@ class WakeWordStartup : public Component {
       this->inferences_ = this->wakenet_->get_successful_inferences();
       this->since_ = now;
       this->phase_ = OBSERVING;
-      if (!this->wakenet_->is_running()) this->wakenet_->start();  // WakeNet owns microphone startup.
+      if (!this->wakenet_->is_running()) { this->wakenet_->diag_trigger(this->diag_reason_); this->wakenet_->start(); }  // WakeNet owns microphone startup.
       ESP_LOGI("onju.startup", "Listening check attempt %u/2", this->attempts_);
       return;
     }
@@ -98,6 +99,7 @@ class WakeWordStartup : public Component {
   switch_::Switch *use_;
   binary_sensor::BinarySensor *mute_;
   std::function<bool()> handover_idle_;
+  const char *diag_reason_{"OTHER"};
   uint8_t diag_gate_{0};
   bool armed_{false};
   uint8_t attempts_{0};

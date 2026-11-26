@@ -20,6 +20,20 @@ class WakeNet final : public Component, public ota::OTAGlobalStateListener {
   void diag(const char *event, intptr_t native=0, bool heap=false);
   int diag_result(const char *event,int value){diag(event,value);return value;}
   void dump_diag();
+  // Fixed-size diagnostics only. No field below controls the audio lifecycle.
+  void diag_trigger(const char *reason);
+  void diag_context(int va,int desired,bool tts,bool recovery,bool use,bool mute);
+  struct StartDiagnostic {
+    std::atomic<uint32_t> generation{0},ms{0},free{0},min{0},largest{0},psram{0},afe_generation{0},feed_generation{0},fetch_generation{0};
+    std::atomic<const char *> trigger{"OTHER"},phase{"NONE"},error{"NONE"};
+    std::atomic<intptr_t> native{0},handle{0},feed_task{0};
+    std::atomic<int> worker{0},ready{0},mic_running{0},cancelled{0},stop_requested{0},feed_state{0},va{-1},va_desired{-1},tts{0},recovery{0},use{0},mute{0},listening_desired{0},ns_desired{1},ns_active{-1},vad_desired{0},vad_loaded{0},fetch_valid{0},fetch_result{0},wakeup{0},model_id{0},word_index{0};
+  };
+  void diag_failure(const char *error,intptr_t native);
+  void diag_dump_state(const char *label,const StartDiagnostic &d);
+  StartDiagnostic start_diag_,last_failure_;
+  std::atomic<const char *> next_diag_trigger_{"OTHER"};
+  std::atomic<bool> gen_pcm_{false},gen_feed_{false},gen_fetch_{false},gen_mic_{false},gen_operational_{false};
   bool diag_ready()const{return ready_.load();}
   void setup() override;void loop() override;void dump_config() override;
   void on_ota_global_state(ota::OTAState,float,uint8_t,ota::OTAComponent *) override;

@@ -217,7 +217,9 @@ onju_wakenet:
     id: wakenet_source
     microphone: onju_microphone
     gain_factor: 1
-  can_listen: !lambda return id(use_wake_word).state && !id(mute_switch).state && !id(onju_microphone).get_mute_state() && !id(va).is_running();
+  can_listen: !lambda |-
+    id(wakenet).diag_context(id(va).diagnostic_state(), id(va).diagnostic_desired_state(), id(onju_out).state == media_player::MEDIA_PLAYER_STATE_PLAYING, id(onju_wakeword_recover).is_running(), id(use_wake_word).state, id(mute_switch).state || id(onju_microphone).get_mute_state());
+    return id(use_wake_word).state && !id(mute_switch).state && !id(onju_microphone).get_mute_state() && !id(va).is_running();
   on_enabled: !lambda id(onju_wakeword_startup).request_start("ha_wakeword_selection");
   on_wake_word_detected:
     - if:
@@ -767,6 +769,7 @@ script:
                         lambda: return !id(va).is_running() && !id(wakenet).is_running() && id(onju_microphone).is_stopped() && (id(onju_out).state != media_player::MEDIA_PLAYER_STATE_PLAYING) && id(use_wake_word).state && !id(mute_switch).state;
                       then:
                         - logger.log: "RECOVERY consumers released -> WakeNet START"
+                        - lambda: id(wakenet).diag_trigger(reason.c_str());
                         - onju_wakenet.start:
                       else:
                         - logger.log:

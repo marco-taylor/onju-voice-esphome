@@ -179,6 +179,8 @@ class VoiceAssistant final : public Component {
   void on_set_configuration(const std::vector<std::string> &active_wake_words);
   const Configuration &get_configuration();
 
+  int diagnostic_state() const { return int(this->state_); }
+  int diagnostic_desired_state() const { return int(this->desired_state_); }
   bool is_running() const { return this->state_ != State::IDLE; }
   void set_continuous(bool continuous) { this->continuous_ = continuous; }
   bool is_continuous() const { return this->continuous_; }

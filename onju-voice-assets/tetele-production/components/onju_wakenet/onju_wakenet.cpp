@@ -7,6 +7,7 @@
 #include "esp_err.h"
 #include <cmath>
 #include <algorithm>
+#include <cstring>
 extern "C" {
 #include "esp_afe_sr_models.h"
 #include "model_path.h"
@@ -21,7 +22,66 @@ static void memory(const char *stage){
     unsigned(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)),
     unsigned(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
 }
+void WakeNet::diag_trigger(const char *reason){
+  // Store static labels, never the caller's temporary script string.
+  const char *label="OTHER";
+  if(!strcmp(reason,"boot"))label="BOOT"; // Reset reason is logged separately; OTA is not inferred from SW reset.
+  else if(!strcmp(reason,"unmute"))label="UNMUTE";
+  else if(!strcmp(reason,"va_end")||!strcmp(reason,"va_error"))label="VA_RECOVERY";
+  else if(!strcmp(reason,"use_wake_word"))label="USE_WAKE_WORD";
+  else if(!strcmp(reason,"ha_connected"))label="HA_CONNECTED";
+  else if(!strcmp(reason,"ha_wakeword_selection"))label="HA_WAKEWORD_SELECTION";
+  next_diag_trigger_=label;
+}
+void WakeNet::diag_context(int va,int desired,bool tts,bool recovery,bool use,bool mute){
+  start_diag_.va=va;start_diag_.va_desired=desired;start_diag_.tts=tts;start_diag_.recovery=recovery;start_diag_.use=use;start_diag_.mute=mute;
+}
+void WakeNet::diag_dump_state(const char *label,const StartDiagnostic &d){
+  ESP_LOGI(TAG,"%s gen=%u trigger=%s phase=%s error=%s native=%ld t=%u worker=%d ready=%d",label,unsigned(d.generation.load()),d.trigger.load(),d.phase.load(),d.error.load(),long(d.native.load()),unsigned(d.ms.load()),d.worker.load(),d.ready.load());
+  ESP_LOGI(TAG,"%s execution mic_running=%d cancelled=%d stop_requested=%d feed_state=%d",label,d.mic_running.load(),d.cancelled.load(),d.stop_requested.load(),d.feed_state.load());
+  ESP_LOGI(TAG,"%s context va=%d va_desired=%d tts=%d recovery=%d use=%d mute=%d listening_desired=%d ns_desired=%d ns_active=%d vad_desired=%d vad_loaded=%d",label,d.va.load(),d.va_desired.load(),d.tts.load(),d.recovery.load(),d.use.load(),d.mute.load(),d.listening_desired.load(),d.ns_desired.load(),d.ns_active.load(),d.vad_desired.load(),d.vad_loaded.load());
+  ESP_LOGI(TAG,"%s handles afe=%p afe_gen=%u feed=%p feed_gen=%u fetch_gen=%u fetch_valid=%d fetch_ret=%d wakeup=%d model=%d word=%d",label,reinterpret_cast<void*>(d.handle.load()),unsigned(d.afe_generation.load()),reinterpret_cast<void*>(d.feed_task.load()),unsigned(d.feed_generation.load()),unsigned(d.fetch_generation.load()),d.fetch_valid.load(),d.fetch_result.load(),d.wakeup.load(),d.model_id.load(),d.word_index.load());
+  ESP_LOGI(TAG,"%s memory internal=%u min=%u largest=%u psram=%u",label,unsigned(d.free.load()),unsigned(d.min.load()),unsigned(d.largest.load()),unsigned(d.psram.load()));
+}
+void WakeNet::diag_failure(const char *error,intptr_t native){
+  // Preserve the first concrete cause within a generation, including across cleanup.
+  if(last_failure_.generation.load()==start_diag_.generation.load()&&strcmp(last_failure_.error.load(),"NONE"))return;
+  start_diag_.error=error;start_diag_.native=native;
+  start_diag_.free=heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+  start_diag_.min=heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+  start_diag_.largest=heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+  start_diag_.psram=heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+#define COPY_DIAG(field) last_failure_.field.store(start_diag_.field.load())
+  COPY_DIAG(generation);COPY_DIAG(ms);COPY_DIAG(trigger);COPY_DIAG(phase);COPY_DIAG(error);COPY_DIAG(native);
+  COPY_DIAG(free);COPY_DIAG(min);COPY_DIAG(largest);COPY_DIAG(psram);COPY_DIAG(worker);COPY_DIAG(ready);
+  COPY_DIAG(mic_running);COPY_DIAG(cancelled);COPY_DIAG(stop_requested);COPY_DIAG(feed_state);
+  COPY_DIAG(va);COPY_DIAG(va_desired);COPY_DIAG(tts);COPY_DIAG(recovery);COPY_DIAG(use);COPY_DIAG(mute);COPY_DIAG(listening_desired);
+  COPY_DIAG(ns_desired);COPY_DIAG(ns_active);COPY_DIAG(vad_desired);COPY_DIAG(vad_loaded);
+  COPY_DIAG(handle);COPY_DIAG(afe_generation);COPY_DIAG(feed_task);COPY_DIAG(feed_generation);COPY_DIAG(fetch_generation);
+  COPY_DIAG(fetch_valid);COPY_DIAG(fetch_result);COPY_DIAG(wakeup);COPY_DIAG(model_id);COPY_DIAG(word_index);
+#undef COPY_DIAG
+  diag_dump_state("LAST_FAILURE",last_failure_);
+}
 void WakeNet::diag(const char *event,intptr_t native,bool heap){
+  auto &d=start_diag_;d.ms=millis();d.ready=ready_.load();d.worker=int(state_);d.listening_desired=is_enabled();
+  d.ns_desired=ns_requested_.load();d.ns_active=ns_applied_.load();d.vad_desired=vad_requested_.load();d.vad_loaded=vad_boot_loaded_;
+  if(heap){d.free=heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);d.min=heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);d.largest=heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);d.psram=heap_caps_get_free_size(MALLOC_CAP_SPIRAM);}
+  d.mic_running=source_&&source_->is_running();d.cancelled=cancelled_.load();d.stop_requested=stop_requested_.load();
+  if(!strcmp(event,"AFE_START_14_FEED_TASK_CREATE_BEGIN"))d.feed_state=1;
+  if(!strcmp(event,"AFE_START_15_FEED_TASK_CREATED")&&d.feed_state.load()<3)d.feed_state=2;
+  if(!strcmp(event,"AFE_FEED_TASK_ENTRY"))d.feed_state=3;
+  if(!strcmp(event,"AFE_FEED_TASK_EXIT"))d.feed_state=4;
+  if(!strcmp(event,"AFE_FEED_TASK_JOINED"))d.feed_state=5;
+  // Phase is the last reached marker, never a cleanup or error label.
+  if(!strncmp(event,"AFE_START_",10)||!strcmp(event,"START_ENTRY")||!strcmp(event,"STATE_RESET")||!strcmp(event,"CONFIG_BEGIN")||!strcmp(event,"FEED_BUFFER_ALLOC_BEGIN")||!strcmp(event,"AFE_FEED_BUFFER_RESULT")||!strcmp(event,"AFE_FETCH_ENABLED")||!strcmp(event,"GEN_MIC_RUNNING")||!strcmp(event,"GEN_FIRST_PCM")||!strcmp(event,"GEN_FIRST_FEED")||!strcmp(event,"GEN_FIRST_FETCH")||!strcmp(event,"GEN_LISTENING_OPERATIONAL")||!strcmp(event,"AFE_FEED_TASK_ENTRY"))d.phase=event;
+  if(!strcmp(event,"AFE_START_11_AFE_HANDLE_VALID")){d.handle=native;d.afe_generation=d.generation.load();}
+  if(!strcmp(event,"AFE_START_15_FEED_TASK_CREATED")){d.feed_task=native;d.feed_generation=d.generation.load();}
+  if(!strcmp(event,"AFE_HANDLE_DESTROYED"))d.handle=0;
+  if(!strcmp(event,"AFE_FEED_TASK_JOINED"))d.feed_task=0;
+  if(!strncmp(event,"AFE_ERR_",8)||!strcmp(event,"RETRY_FINAL_ABORT"))diag_failure(event,native);
+  if(!strcmp(event,"GEN_LISTENING_OPERATIONAL")){last_failure_.error="NONE";last_failure_.generation=0;}
+  // Fixed diagnostics and live logs continue after the bounded boot history fills.
+  ESP_LOGI(TAG,"START_DIAG gen=%u trigger=%s event=%s native=%ld ready=%d heap=%u min=%u largest=%u psram=%u",unsigned(d.generation.load()),d.trigger.load(),event,long(native),d.ready.load(),heap?unsigned(d.free.load()):0,heap?unsigned(d.min.load()):0,heap?unsigned(d.largest.load()):0,heap?unsigned(d.psram.load()):0);
   const uint32_t n=diag_count_.fetch_add(1);
   if(n>=64)return;
   auto &e=diag_events_[n];e.event=event;e.ms=millis();e.native=native;e.ready=ready_.load();
@@ -30,6 +90,9 @@ void WakeNet::diag(const char *event,intptr_t native,bool heap){
   ESP_LOGI(TAG,"DIAG %s t=%u native=%ld ready=%d heap=%u min=%u largest=%u psram=%u",event,unsigned(e.ms),long(native),e.ready,unsigned(e.free),unsigned(e.min),unsigned(e.largest),unsigned(e.psram));
 }
 void WakeNet::dump_diag(){
+  diag_dump_state("START_CURRENT",start_diag_);
+  diag_dump_state("LAST_FAILURE",last_failure_);
+  memory("DIAG current memory");
   for(uint32_t i=0;i<std::min<uint32_t>(diag_count_.load(),64);i++){const auto&e=diag_events_[i];if(e.published.load(std::memory_order_acquire))ESP_LOGCONFIG(TAG,"HISTORY %s t=%u native=%ld ready=%d heap=%u min=%u largest=%u psram=%u",e.event,unsigned(e.ms),long(e.native),e.ready,unsigned(e.free),unsigned(e.min),unsigned(e.largest),unsigned(e.psram));}
 }
 void WakeNet::setup(){
@@ -57,11 +120,12 @@ void WakeNet::setup(){
   if(ns_preference_.load(&ns)&&ns<=1)ns_requested_=ns;
   ESP_LOGI(TAG,"NS restored requested=%s; publication waits for native confirmation",YESNO(ns_requested_.load()));
   ring_=ring_buffer::RingBuffer::create(16384);
-  if(!ring_){mark_failed();return;}
+  if(!ring_){diag("AFE_ERR_RING_ALLOC",0,true);mark_failed();return;}
   ota::get_global_ota_callback()->add_global_state_listener(this);
   ESP_LOGI(TAG,"Boot reset=%d blob=%p size=%u aligned16=yes; two WakeNet10 models, two HA assignments",int(esp_reset_reason()),blob_,unsigned(blob_size_));
   source_->add_data_callback([this](const std::vector<uint8_t>&data){
     if(!accepting_.load() || source_->is_muted())return;
+    if(!gen_pcm_.exchange(true))diag("GEN_FIRST_PCM",data.size());
     if(audio_bytes_.load()==0)diag("AFE_START_20_FIRST_PCM",data.size());
     if((data.size()&1) || ring_->free()<data.size()){drops_++;return;}
     audio_bytes_+=ring_->write(const_cast<uint8_t*>(data.data()),data.size());
@@ -100,9 +164,12 @@ void WakeNet::on_ota_global_state(ota::OTAState state,float progress,uint8_t err
   else if(state==ota::OTA_ERROR){ota_blocked_=false;if(is_enabled()&&on_enabled_)on_enabled_();}
 }
 void WakeNet::start(){
+  start_diag_.generation.fetch_add(1);start_diag_.trigger=next_diag_trigger_.exchange("OTHER");start_diag_.phase="START_ENTRY";start_diag_.error="NONE";
+  diag("START_ENTRY",0,true);
   if(ota_blocked_.load()||!is_ready()||is_failed()||state_!=STOPPED||!is_enabled()||source_->is_muted()||!can_listen_()){diag("AFE_ERR_START_GUARD",(ota_blocked_.load()?1:0)|(!is_ready()?2:0)|(is_failed()?4:0)|(state_!=STOPPED?8:0)|(!is_enabled()?16:0)|(source_->is_muted()?32:0),true);return;}
+  gen_pcm_=false;gen_feed_=false;gen_fetch_=false;gen_mic_=false;gen_operational_=false;
   xSemaphoreTake(feed_signal_,0);first_feed_done_=false;
-  stop_requested_=false;cancelled_=false;ready_=false;diag("READY_FALSE_NEW_START");done_=false;detected_id_=0;failed_=false;feed_done_=false;ring_->reset();state_=STARTING;
+  stop_requested_=false;cancelled_=false;ready_=false;diag("READY_FALSE_NEW_START");done_=false;detected_id_=0;failed_=false;feed_done_=false;ring_->reset();state_=STARTING;diag("STATE_RESET");
   if(!task_.create(worker,"wn_afe_fetch",8192,this,3,false)){diag("AFE_ERR_WORKER_TASK",0,true);state_=STOPPED;status_momentary_error("task_alloc",1000);}else diag("AFE_WORKER_TASK_CREATED",reinterpret_cast<intptr_t>(task_.get_handle()));
 }
 void WakeNet::stop(){cancelled_=true;accepting_=false;stop_requested_=true;if(feed_signal_)xSemaphoreGive(feed_signal_);if(state_!=STOPPED)state_=STOPPING;}
@@ -111,6 +178,8 @@ void WakeNet::loop(){
   if(vad_ack_pending_.exchange(false)&&vad_switch_)vad_switch_->publish_state(vad_requested_.load());
   if(ns_ack_pending_.exchange(false)&&ns_switch_&&ns_applied_.load()>=0)ns_switch_->publish_state(ns_applied_.load()==1);
   if(state_==STOPPED)return;
+  if(source_->is_running()&&!gen_mic_.exchange(true))diag("GEN_MIC_RUNNING");
+  if(source_->is_running()&&gen_feed_.load()&&gen_fetch_.load()&&!gen_operational_.exchange(true))diag("GEN_LISTENING_OPERATIONAL");
   if(source_->is_running()&&!diag_mic_running_.exchange(true))diag("AFE_START_19_MIC_RUNNING");
   if(source_->is_running()&&feeds_.load()&&inferences_.load()&&!diag_operational_.exchange(true))diag("AFE_START_23_LISTENING_OPERATIONAL");
   if(!is_enabled()||source_->is_muted()||!can_listen_())stop();
@@ -128,6 +197,7 @@ void WakeNet::feeder(void*arg){
   const auto*iface=static_cast<const esp_afe_sr_iface_t*>(self->afe_iface_);
   auto*data=static_cast<esp_afe_sr_data_t*>(self->afe_data_);
   const size_t bytes=self->feed_samples_*sizeof(int16_t);
+  self->diag("FEED_BUFFER_ALLOC_BEGIN",0,true);
   auto*frame=static_cast<int16_t*>(heap_caps_malloc(bytes,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
   self->diag("AFE_FEED_BUFFER_RESULT",reinterpret_cast<intptr_t>(frame),true);
   if(!frame){self->diag("AFE_ERR_FEED_BUFFER_ALLOC",0,true);self->failed_=true;self->stop_requested_=true;}
@@ -154,6 +224,7 @@ void WakeNet::feeder(void*arg){
     const int result=iface->feed(data,frame);
     if(result<0){self->diag("AFE_ERR_FEED_NATIVE",result,true);self->failed_=true;self->stop_requested_=true;break;}
     if(result==0){self->drops_++;continue;}
+    if(!self->gen_feed_.exchange(true))self->diag("GEN_FIRST_FEED",result);
     if(self->feeds_.fetch_add(1)==0)self->diag("AFE_START_21_FIRST_AFE_FEED",result);
     self->first_feed_done_=true;xSemaphoreGive(self->feed_signal_);
     // First second, then ten-second aggregates; no per-sample logging or capture.
@@ -186,6 +257,7 @@ void WakeNet::worker(void*arg){
   self->diag("AFE_VAD_MODEL_FOUND",reinterpret_cast<intptr_t>(models->model_name[3]));
   self->diag("AFE_NS_MODEL_FOUND",reinterpret_cast<intptr_t>(models->model_name[2]));
   self->diag("AFE_START_05_MODEL_METADATA_SLOTS_VALID",models->num);
+  self->diag("CONFIG_BEGIN");
   cfg=afe_config_init("M",models,AFE_TYPE_SR,AFE_MODE_LOW_COST);self->diag("AFE_START_06_AFE_CONFIG_RETURN",reinterpret_cast<intptr_t>(cfg));if(!cfg){self->diag("AFE_ERR_AFE_CONFIG",0,true);goto cleanup;}
   // Existing ADF/DC/gain delivers one 16-kHz s16 microphone; no playback reference exists.
   cfg->aec_init=false;cfg->se_init=false;cfg->ns_init=true;cfg->afe_ns_mode=AFE_NS_MODE_NET;cfg->ns_model_name=models->model_name[2];cfg->vad_init=self->vad_boot_loaded_;cfg->vad_model_name=self->vad_boot_loaded_?models->model_name[3]:nullptr;cfg->agc_init=false;
@@ -249,6 +321,9 @@ void WakeNet::worker(void*arg){
     }
     xSemaphoreTake(self->feed_signal_,0); // Discard stale feed notification before this read.
     const int64_t begin=esp_timer_get_time();auto*result=iface->fetch_with_delay(data,pdMS_TO_TICKS(100));
+    self->start_diag_.fetch_generation=self->start_diag_.afe_generation.load();
+    self->start_diag_.fetch_valid=(result!=nullptr);
+    if(result){self->start_diag_.fetch_result=result->ret_value;self->start_diag_.wakeup=int(result->wakeup_state);self->start_diag_.model_id=result->wakenet_model_index;self->start_diag_.word_index=result->wake_word_index;}
     if(!result){self->diag("AFE_ERR_FETCH_HANDLE",0,true);self->failed_=true;break;}
     if(result->ret_value==ESP_FAIL){
       if(!no_data_reported){self->diag("AFE_FETCH_NO_DATA",result->ret_value);no_data_reported=true;}
@@ -257,6 +332,7 @@ void WakeNet::worker(void*arg){
     if(result->ret_value<0){self->diag("AFE_ERR_FETCH_NATIVE",result->ret_value,true);self->failed_=true;break;}
     const uint32_t elapsed=esp_timer_get_time()-begin;self->inference_total_us_+=elapsed;
     if(elapsed>self->inference_max_us_.load())self->inference_max_us_=elapsed;
+    if(!self->gen_fetch_.exchange(true))self->diag("GEN_FIRST_FETCH",result->ret_value);
     if(self->inferences_.fetch_add(1)==0)self->diag("AFE_START_22_FIRST_AFE_FETCH",result->ret_value); // Successful AFE fetch: vendor WakeNet path ran. Includes wait, not pure inference timing.
     // Counters only: no speech gating, logging per frame, or VA audio changes.
     const int vad_state=self->vad_applied_.load()==1?int(result->vad_state):-1;
@@ -264,20 +340,22 @@ void WakeNet::worker(void*arg){
     if(result->wakeup_state==WAKENET_DETECTED){
       const int id=result->wakenet_model_index;
       ESP_LOGI(TAG,"AFE detection model_id=%d word_index=%d",id,result->wake_word_index);
-      if(id<1||id>2||result->wake_word_index!=1){self->failed_=true;break;}
+      if(id<1||id>2||result->wake_word_index!=1){self->diag("AFE_ERR_DETECTION_ID",id,true);self->failed_=true;break;}
+      self->diag("GEN_WAKEWORD_DETECTED",id);
       self->detections_++;
       if(self->word_enabled(id-1)){self->detected_id_=id;self->stop_requested_=true;break;}
     }
   }
 cleanup:
+  if(!self->ready_.load()&&self->cancelled_.load())self->diag("AFE_ERR_CANCELLED",0,true);
   self->diag("AFE_CLEANUP_ENTRY",self->cancelled_.load(),true);
   self->accepting_=false;self->stop_requested_=true;
   // Keep fetch draining until feed exits; feed can block on a full vendor output ring.
   // No task is deleted while it can access AFE/model memory.
-  if(feeder_created){while(!self->feed_done_.load()){if(iface&&data&&self->first_feed_done_.load())iface->fetch_with_delay(data,pdMS_TO_TICKS(100));vTaskDelay(1);}while(!self->feed_task_.deallocate())vTaskDelay(1);}
+  if(feeder_created){while(!self->feed_done_.load()){if(iface&&data&&self->first_feed_done_.load())iface->fetch_with_delay(data,pdMS_TO_TICKS(100));vTaskDelay(1);}while(!self->feed_task_.deallocate())vTaskDelay(1);self->diag("AFE_FEED_TASK_JOINED");}
   self->afe_data_=nullptr;self->afe_iface_=nullptr;
   if(!self->ready_.load()&&!self->cancelled_.load()){self->failed_=true;ESP_LOGW(TAG,"AFE start failed; no listening claim");}
-  if(data&&iface)iface->destroy(data);
+  if(data&&iface){self->diag("AFE_HANDLE_DESTROY_BEGIN",reinterpret_cast<intptr_t>(data));iface->destroy(data);self->diag("AFE_HANDLE_DESTROYED");}
   if(cfg)afe_config_free(cfg);
   if(models)esp_srmodel_deinit(models);
   memory("AFE stopped");self->done_=true;vTaskSuspend(nullptr);

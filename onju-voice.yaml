@@ -220,6 +220,13 @@ onju_wakenet:
   can_listen: !lambda |-
     id(wakenet).diag_context(id(va).diagnostic_state(), id(va).diagnostic_desired_state(), id(onju_out).state == media_player::MEDIA_PLAYER_STATE_PLAYING, id(onju_wakeword_recover).is_running(), id(use_wake_word).state, id(mute_switch).state || id(onju_microphone).get_mute_state());
     return id(use_wake_word).state && !id(mute_switch).state && !id(onju_microphone).get_mute_state() && !id(va).is_running();
+  heap_context: !lambda |-
+    return uint64_t(uint8_t(id(va).diagnostic_state()))
+      | (uint64_t(uint8_t(id(onju_out).state)) << 8)
+      | (uint64_t(id(onju_out).diagnostic_pipeline_state()) << 16)
+      | (uint64_t(uint8_t(id(adf_i2s_out).get_state())) << 24)
+      | (uint64_t(id(onju_out).diagnostic_stream_states()) << 32)
+      | (uint64_t(id(onju_microphone).diagnostic_pipeline_state()) << 48);
   on_enabled: !lambda id(onju_wakeword_startup).request_start("ha_wakeword_selection");
   on_wake_word_detected:
     - if:

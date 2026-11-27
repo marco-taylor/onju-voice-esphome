@@ -8,6 +8,8 @@ namespace esp_adf {
 
 static const char *const TAG = "adf_media_player";
 
+uint16_t ADFMediaPlayer::diagnostic_stream_states(){return http_and_decoder_.diagnostic_stream_states();}
+
 void ADFMediaPlayer::setup() {
   state = media_player::MEDIA_PLAYER_STATE_IDLE;
 }

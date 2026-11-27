@@ -53,6 +53,7 @@ class ADFPipelineSourceElement : public ADFPipelineElement {
 
 class HTTPStreamReaderAndDecoder : public ADFPipelineSourceElement {
  public:
+  uint16_t diagnostic_stream_states();
   void set_stream_uri(const std::string&  new_url);
   const std::string get_name() override { return "HTTPStreamReader"; }
 

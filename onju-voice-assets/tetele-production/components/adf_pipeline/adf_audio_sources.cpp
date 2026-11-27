@@ -35,6 +35,11 @@ static int http_event_handler(http_stream_event_msg_t *msg){
   return ESP_OK;
 }
 
+uint16_t HTTPStreamReaderAndDecoder::diagnostic_stream_states(){
+  const uint8_t http=http_stream_reader_?uint8_t(audio_element_get_state(http_stream_reader_)):255;
+  const uint8_t decoder=decoder_?uint8_t(audio_element_get_state(decoder_)):255;
+  return uint16_t(decoder)|(uint16_t(http)<<8);
+}
 bool HTTPStreamReaderAndDecoder::init_adf_elements_() {
   if (sdk_audio_elements_.size() > 0)
     return true;

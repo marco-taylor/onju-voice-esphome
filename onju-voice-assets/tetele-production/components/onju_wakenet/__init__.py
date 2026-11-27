@@ -11,7 +11,7 @@ DEPENDENCIES=['esp32','microphone']
 AUTO_LOAD=['audio','ring_buffer']
 ns=cg.esphome_ns.namespace('onju_wakenet');WakeNet=ns.class_('WakeNet',cg.Component)
 StartAction=ns.class_('StartAction',automation.Action);StopAction=ns.class_('StopAction',automation.Action)
-CONFIG_SCHEMA=cv.All(cv.Schema({cv.GenerateID():cv.declare_id(WakeNet),cv.Required(CONF_MICROPHONE):microphone.microphone_source_schema(min_bits_per_sample=16,max_bits_per_sample=16,min_channels=1,max_channels=1),cv.Required('can_listen'):cv.returning_lambda,cv.Required('on_enabled'):cv.lambda_,cv.Optional(CONF_ON_WAKE_WORD_DETECTED):automation.validate_automation(single=True)}).extend(cv.COMPONENT_SCHEMA),cv.only_on_esp32,cv.only_with_framework('esp-idf'))
+CONFIG_SCHEMA=cv.All(cv.Schema({cv.GenerateID():cv.declare_id(WakeNet),cv.Required(CONF_MICROPHONE):microphone.microphone_source_schema(min_bits_per_sample=16,max_bits_per_sample=16,min_channels=1,max_channels=1),cv.Required('can_listen'):cv.returning_lambda,cv.Required('on_enabled'):cv.lambda_,cv.Optional('heap_context'):cv.returning_lambda,cv.Optional(CONF_ON_WAKE_WORD_DETECTED):automation.validate_automation(single=True)}).extend(cv.COMPONENT_SCHEMA),cv.only_on_esp32,cv.only_with_framework('esp-idf'))
 FINAL_VALIDATE_SCHEMA=cv.Schema({cv.Required(CONF_MICROPHONE):microphone.final_validate_microphone_source_schema('onju_wakenet',sample_rate=16000)},extra=cv.ALLOW_EXTRA)
 async def to_code(config):
  root=Path(__file__).resolve().parents[2];sdk=root/'sdk'/'esp-sr-wakenet';sr=sdk/'esp-sr';blob=sdk/'wakenet-two.bin'
@@ -30,6 +30,7 @@ async def to_code(config):
  cg.add(var.set_microphone_source(await microphone.microphone_source_to_code(config[CONF_MICROPHONE])))
  cg.add(var.set_can_listen(await cg.process_lambda(config['can_listen'],[],return_type=cg.bool_)))
  cg.add(var.set_on_enabled(await cg.process_lambda(config['on_enabled'],[],return_type=cg.void)))
+ if 'heap_context' in config:cg.add(var.set_heap_context(await cg.process_lambda(config['heap_context'],[],return_type=cg.uint64)))
  if CONF_ON_WAKE_WORD_DETECTED in config:await automation.build_automation(var.get_wake_word_detected_trigger(),[(cg.std_string,'wake_word')],config[CONF_ON_WAKE_WORD_DETECTED])
 @automation.register_action('onju_wakenet.start',StartAction,automation.maybe_simple_id({cv.GenerateID():cv.use_id(WakeNet)}),synchronous=True)
 async def start_to_code(config,action_id,template_arg,args):return cg.new_Pvariable(action_id,template_arg,await cg.get_variable(config[CONF_ID]))

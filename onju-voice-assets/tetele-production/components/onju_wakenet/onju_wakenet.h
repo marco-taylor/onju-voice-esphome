@@ -9,6 +9,7 @@
 #include "esphome/components/switch/switch.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "esp_heap_caps.h"
 #include <atomic>
 #include <functional>
 namespace esphome::onju_wakenet {
@@ -52,6 +53,8 @@ class WakeNet final : public Component, public ota::OTAGlobalStateListener {
   void set_enabled(bool enabled){set_active_words(enabled?std::vector<std::string>{"alexa"}:std::vector<std::string>{});}
   bool word_enabled(size_t index)const{return index<2 && (active_mask_.load()&(1U<<index));}
   bool is_enabled()const{return active_mask_.load()!=0;}
+  void set_heap_context(std::function<uint64_t()> fn){heap_context_=std::move(fn);}
+  void heap_snapshot(uint8_t id);
   void start();void stop();
   bool is_running()const{return state_!=STOPPED;}
   bool is_detecting_wake_word()const{return state_==LISTENING && accepting_.load();}
@@ -59,6 +62,22 @@ class WakeNet final : public Component, public ota::OTAGlobalStateListener {
   uint32_t get_successful_inferences()const{return inferences_.load();}
   Trigger<std::string> *get_wake_word_detected_trigger(){return &detected_trigger_;}
  protected:
+  struct HeapSnapshot {
+    multi_heap_info_t primary{};
+    uint32_t ms{0},generation{0},psram{0},tasks{0},status{0};
+    uint64_t context{UINT64_MAX};
+  } heap_snapshots_[8]{};
+  struct HeapRegion {
+    uint32_t start{0},end{0},caps_min{0},free_payload{0},largest_raw{0},free_blocks{0},allocated_blocks{0};
+    uint32_t largest_ptr{0};
+  } heap_regions_[2][4]{};
+  multi_heap_info_t heap_extra_pools_[2][3]{};
+  static_assert(sizeof(HeapSnapshot)*8+sizeof(HeapRegion)*8+sizeof(multi_heap_info_t)*6+sizeof(std::function<uint64_t()>)+16<1024,"Heap diagnosis state must stay below1KiB");
+  std::function<uint64_t()> heap_context_;
+  std::atomic<uint32_t> heap_claimed_{0},heap_published_{0},heap_region_overflow_{0};
+  uint32_t heap_stable_since_{0};
+  void heap_capture_regions(uint8_t slot);
+  void heap_dump_one(uint8_t id);
   // Boot-scoped scalar diagnostics; never used for lifecycle decisions.
   struct DropDiagnostics {
     std::atomic<uint32_t> invalid{0},full{0},short_read{0},feed_zero{0};

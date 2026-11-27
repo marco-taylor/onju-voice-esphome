@@ -4,7 +4,7 @@ s=Path('/config/onju-voice-assets/tetele-production/components/onju_wakenet/onju
 h=Path('/config/onju-voice-assets/tetele-production/components/onju_wakenet/onju_wakenet.h').read_text()
 fields=h[h.index('  struct DropDiagnostics {'):h.index('  // Per-generation counters')]
 cb=s.split('source_->add_data_callback([this](const std::vector<uint8_t>&data){',1)[1].split('\n  });',1)[0]
-ring=s.split('void WakeNet::diag_ring(uint32_t free_bytes){',1)[1].split('\n}\nvoid WakeNet::flow_reset()',1)[0]
+ring=s.split('void WakeNet::diag_ring(uint32_t free_bytes){',1)[1].split('\n}\nvoid WakeNet::heap_capture_regions',1)[0]
 feed=s[s.index('    if(result<0){self->drop_diag_'):s.index('    if(!self->gen_feed_.exchange')]
 code=r'''
 #include <atomic>

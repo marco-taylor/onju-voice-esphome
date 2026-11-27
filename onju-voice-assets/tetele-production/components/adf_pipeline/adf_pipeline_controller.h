@@ -26,6 +26,7 @@ public:
 
   virtual void append_own_elements() {}
   void add_element_to_pipeline(ADFPipelineElement *element) { pipeline.append_element(element); }
+  uint8_t diagnostic_pipeline_state() { return uint8_t(pipeline.getState()); }
   void set_keep_alive(bool value) { this->pipeline.set_destroy_on_stop(!value); }
 
   void setup() override {}

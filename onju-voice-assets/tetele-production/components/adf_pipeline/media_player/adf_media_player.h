@@ -44,6 +44,7 @@ class ADFMediaPlayer : public media_player::MediaPlayer, public ADFPipelineContr
   void set_current_track(const Track track){ this->current_track_ = track; }
   void set_next_track(const Track track){ this->next_track_ = track; }
 
+  uint16_t diagnostic_stream_states();
   void start() {pipeline.start();}
   void stop()  {pipeline.stop();}
 

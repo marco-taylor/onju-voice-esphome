@@ -43,6 +43,13 @@ inline std::function<void()> delay_hook;
 #define MALLOC_CAP_INTERNAL 1
 #define MALLOC_CAP_SPIRAM 2
 #define MALLOC_CAP_8BIT 4
+#define MALLOC_CAP_DMA 8
+struct multi_heap_info_t{uint32_t total_free_bytes,total_allocated_bytes,largest_free_block,minimum_free_bytes,allocated_blocks,free_blocks,total_blocks;};
+struct walker_heap_into_t{intptr_t start,end;};struct walker_block_info_t{void*ptr;size_t size;bool used;};
+inline unsigned heap_info_reads=0,heap_walks=0,heap_walk_regions=1;
+inline unsigned uxTaskGetNumberOfTasks(){return 7;}
+inline void heap_caps_get_info(multi_heap_info_t*i,uint32_t){heap_info_reads++;*i={uint32_t(heap_free),1234,uint32_t(heap_largest),12345,10,3,13};}
+inline void heap_caps_walk(uint32_t,bool(*cb)(walker_heap_into_t,walker_block_info_t,void*),void*o){heap_walks++;for(unsigned n=0;n<heap_walk_regions;n++){walker_heap_into_t h{intptr_t(0x1000+n*0x10000),intptr_t(0x9000+n*0x10000)};for(auto b:std::vector<walker_block_info_t>{{(void*)0x1010,100,false},{(void*)0x1100,128,true},{(void*)0x1200,2000,false},{(void*)0x2000,64,true}})if(!cb(h,b,o))break;}}
 inline size_t heap_caps_get_free_size(int c){return (c&MALLOC_CAP_INTERNAL)?heap_free:psram_free;}
 inline size_t heap_caps_get_largest_free_block(int){return heap_largest;}
 inline void* heap_caps_malloc(size_t n,int caps){assert(caps&MALLOC_CAP_SPIRAM);allocs++;return std::malloc(n);}

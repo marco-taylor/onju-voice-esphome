@@ -31,6 +31,7 @@ void WakeNet::diag_trigger(const char *reason){
   else if(!strcmp(reason,"use_wake_word"))label="USE_WAKE_WORD";
   else if(!strcmp(reason,"ha_connected"))label="HA_CONNECTED";
   else if(!strcmp(reason,"ha_wakeword_selection"))label="HA_WAKEWORD_SELECTION";
+  if(start_diag_.generation.load()==2&&!strcmp(label,"VA_RECOVERY"))heap_snapshot(6);
   next_diag_trigger_=label;
 }
 void WakeNet::diag_context(int va,int desired,bool tts,bool recovery,bool use,bool mute){
@@ -192,11 +193,16 @@ void WakeNet::loop(){
   if(source_->is_running()&&gen_feed_.load()&&gen_fetch_.load()&&!gen_operational_.exchange(true))diag("GEN_LISTENING_OPERATIONAL");
   if(source_->is_running()&&!diag_mic_running_.exchange(true))diag("AFE_START_19_MIC_RUNNING");
   if(source_->is_running()&&feeds_.load()&&inferences_.load()&&!diag_operational_.exchange(true))diag("AFE_START_23_LISTENING_OPERATIONAL");
+  if(start_diag_.generation.load()==2&&gen_operational_.load()&&!(heap_claimed_.load()&4U)){
+    if(!heap_stable_since_)heap_stable_since_=millis();
+    if(uint32_t(millis()-heap_stable_since_)>=30000)heap_snapshot(3);
+  }
   if(!is_enabled()||source_->is_muted()||!can_listen_())stop();
   if(ready_.load()&&state_==STARTING&&!stop_requested_.load()){diag("AFE_START_17_MIC_START_REQUESTED");source_->start();diag("AFE_START_18_MIC_START_RETURNED_VOID",source_->is_running());accepting_=true;state_=LISTENING;}
   if(done_.load()&&task_.deallocate()){
     accepting_=false;source_->stop();state_=STOPPED;
     if(failed_.load())status_momentary_error("afe_start",1000);
+    heap_snapshot(start_diag_.generation.load()==2?5:8);
     const int id=detected_id_.exchange(0);
     if(id>=1&&id<=2&&!cancelled_.load()&&word_enabled(id-1)&&!source_->is_muted()&&can_listen_())detected_trigger_.trigger(PHRASES[id-1]);
   }
@@ -272,6 +278,7 @@ void WakeNet::worker(void*arg){
   // 32 KiB keeps 8x the observed INTERNAL request (28 KiB headroom); total
   // heap/PSRAM and the independent post-create reserve remain unchanged.
   // This is a conservative test guard, not a guarantee against fragmentation.
+  self->heap_snapshot(7);
   if(heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<131072 || heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<32768 || heap_caps_get_free_size(MALLOC_CAP_SPIRAM)<4194304){self->diag("AFE_ERR_MEMORY_PRE",0,true);goto cleanup;}
   self->diag("AFE_START_08_MEMORY_PRECHECK_PASS",0,true);
   if(self->stop_requested_.load()){self->diag("AFE_ERR_CANCELLED_BEFORE_INIT");goto cleanup;}
@@ -298,7 +305,9 @@ void WakeNet::worker(void*arg){
   self->diag("AFE_START_07_INPUT_FORMAT_VALID",cfg->pcm_config.total_ch_num);
   iface=esp_afe_handle_from_config(cfg);self->diag("AFE_INTERFACE_RETURN",reinterpret_cast<intptr_t>(iface));if(!iface){self->diag("AFE_ERR_AFE_INTERFACE",0,true);goto cleanup;}
   self->diag("AFE_START_09_AFE_CREATE_BEGIN",0,true);
+  self->heap_snapshot(1);
   data=iface->create_from_config(cfg);self->diag("AFE_CREATE_NATIVE_RETURN",reinterpret_cast<intptr_t>(data),true);if(!data){self->diag("AFE_ERR_AFE_CREATE",0,true);goto cleanup;}
+  self->heap_snapshot(2);
   self->diag("AFE_START_10_AFE_CREATE_SUCCESS");self->diag("AFE_START_11_AFE_HANDLE_VALID",reinterpret_cast<intptr_t>(data));
   // Verify both native slots exist; a partially initialized AFE must not claim readiness.
   // Fresh-model defaults are retained, not replaced with application cutoffs.
@@ -387,7 +396,7 @@ cleanup:
   if(feeder_created){while(!self->feed_done_.load()){if(iface&&data&&self->first_feed_done_.load())iface->fetch_with_delay(data,pdMS_TO_TICKS(100));vTaskDelay(1);}while(!self->feed_task_.deallocate())vTaskDelay(1);self->diag("AFE_FEED_TASK_JOINED");}
   self->afe_data_=nullptr;self->afe_iface_=nullptr;
   if(!self->ready_.load()&&!self->cancelled_.load()){self->failed_=true;ESP_LOGW(TAG,"AFE start failed; no listening claim");}
-  if(data&&iface){self->diag("AFE_HANDLE_DESTROY_BEGIN",reinterpret_cast<intptr_t>(data));iface->destroy(data);self->diag("AFE_HANDLE_DESTROYED");}
+  if(data&&iface){self->heap_snapshot(4);self->diag("AFE_HANDLE_DESTROY_BEGIN",reinterpret_cast<intptr_t>(data));iface->destroy(data);self->diag("AFE_HANDLE_DESTROYED");}
   if(cfg)afe_config_free(cfg);
   if(models)esp_srmodel_deinit(models);
   self->flow_diag_.fetch_live--;
@@ -398,6 +407,65 @@ void WakeNet::diag_ring(uint32_t free_bytes){
   if(free_bytes<drop_diag_.ring_min_free.load())drop_diag_.ring_min_free=free_bytes;
   const uint32_t used=16384-free_bytes;
   if(used>drop_diag_.ring_max.load())drop_diag_.ring_max=used;
+}
+void WakeNet::heap_capture_regions(uint8_t slot){
+  struct WalkContext {WakeNet*self;uint32_t slot,count,last_start;};
+  WalkContext context{this,slot,0,0};
+  heap_caps_walk(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT,
+    [](walker_heap_into_t hi,walker_block_info_t bi,void*opaque)->bool{
+      auto&c=*static_cast<WalkContext*>(opaque);
+      const uint32_t start=uint32_t(hi.start);
+      if(start!=c.last_start){
+        c.last_start=start;
+        if(c.count>=4){c.self->heap_region_overflow_.fetch_or(1U<<c.slot);return false;}
+        auto&r=c.self->heap_regions_[c.slot][c.count++];
+        r.start=start;r.end=uint32_t(hi.end);r.caps_min=MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT;
+      }
+      if(!c.count||c.count>4)return false;
+      auto&r=c.self->heap_regions_[c.slot][c.count-1];
+      if(bi.used){
+        r.allocated_blocks++;
+      }else{
+        r.free_blocks++;r.free_payload+=bi.size;
+        if(bi.size>r.largest_raw){r.largest_raw=bi.size;r.largest_ptr=uint32_t(uintptr_t(bi.ptr));}
+      }
+      return true;
+    },&context);
+}
+void WakeNet::heap_dump_one(uint8_t id){
+  if(!(heap_published_.load(std::memory_order_acquire)&(1U<<(id-1))))return;
+  const auto&s=heap_snapshots_[id-1];const auto&i=s.primary;
+  ESP_LOGI(TAG,"HEAP_S id=%u gen=%u ms=%u free=%u allocated=%u largest=%u minimum=%u alloc_blocks=%u free_blocks=%u total_blocks=%u",unsigned(id),unsigned(s.generation),unsigned(s.ms),unsigned(i.total_free_bytes),unsigned(i.total_allocated_bytes),unsigned(i.largest_free_block),unsigned(i.minimum_free_bytes),unsigned(i.allocated_blocks),unsigned(i.free_blocks),unsigned(i.total_blocks));
+  ESP_LOGI(TAG,"HEAP_CTX id=%u psram=%u tasks=%u status=%u ctx_lo=%u ctx_hi=%u",unsigned(id),unsigned(s.psram),unsigned(s.tasks),unsigned(s.status),unsigned(uint32_t(s.context)),unsigned(uint32_t(s.context>>32)));
+  if(id==1||id==7){
+    const unsigned slot=id==1?0:1;
+    const uint32_t pools[]={MALLOC_CAP_INTERNAL,MALLOC_CAP_8BIT,MALLOC_CAP_DMA};
+    for(unsigned n=0;n<3;n++){const auto&i=heap_extra_pools_[slot][n];
+      ESP_LOGI(TAG,"HEAP_POOL id=%u caps=0x%x free=%u allocated=%u largest=%u minimum=%u alloc_blocks=%u free_blocks=%u total_blocks=%u",unsigned(id),unsigned(pools[n]),unsigned(i.total_free_bytes),unsigned(i.total_allocated_bytes),unsigned(i.largest_free_block),unsigned(i.minimum_free_bytes),unsigned(i.allocated_blocks),unsigned(i.free_blocks),unsigned(i.total_blocks));
+    }
+    for(const auto&r:heap_regions_[slot])if(r.start){
+      ESP_LOGI(TAG,"HEAP_R id=%u start=0x%08x end=0x%08x caps_min=0x%x free_payload=%u largest_raw=%u free_blocks=%u alloc_blocks=%u largest_ptr=0x%08x",unsigned(id),unsigned(r.start),unsigned(r.end),unsigned(r.caps_min),unsigned(r.free_payload),unsigned(r.largest_raw),unsigned(r.free_blocks),unsigned(r.allocated_blocks),unsigned(r.largest_ptr));
+    }
+  }
+}
+void WakeNet::heap_snapshot(uint8_t id){
+  if(id<1||id>8)return;
+  const uint32_t gen=start_diag_.generation.load();
+  if((id<=5&&gen!=2)||(id==6&&gen!=2)||(id>=7&&gen!=3))return;
+  const uint32_t bit=1U<<(id-1);if(heap_claimed_.fetch_or(bit)&bit)return;
+  auto&s=heap_snapshots_[id-1];s.ms=millis();s.generation=id==6?3:gen;
+  heap_caps_get_info(&s.primary,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+  s.psram=heap_caps_get_free_size(MALLOC_CAP_SPIRAM);s.tasks=uxTaskGetNumberOfTasks();
+  s.status=(ready_.load()?1U:0U)|(source_->is_running()?2U:0U)|(afe_data_?4U:0U)|(flow_diag_.feed_live.load()<<8)|(flow_diag_.fetch_live.load()<<16);
+  s.context=heap_context_?heap_context_():UINT64_MAX;
+  if(id==1||id==7){
+    const unsigned slot=id==1?0:1;
+    const uint32_t pools[]={MALLOC_CAP_INTERNAL,MALLOC_CAP_8BIT,MALLOC_CAP_DMA};
+    for(unsigned n=0;n<3;n++)heap_caps_get_info(&heap_extra_pools_[slot][n],pools[n]);
+    heap_capture_regions(slot);
+  }
+  // Publish only. Formatting/replay happens from existing dump_config, not native create.
+  heap_published_.fetch_or(bit,std::memory_order_release);
 }
 void WakeNet::flow_reset(){
   auto&f=flow_diag_;f.generation=start_diag_.generation.load();f.since_ms=millis();
@@ -420,6 +488,8 @@ void WakeNet::flow_fetch(bool valid,int status,float free_pct,uint32_t elapsed){
   }
 }
 void WakeNet::dump_config(){
+  for(uint8_t id=1;id<=8;id++)heap_dump_one(id);
+  ESP_LOGI(TAG,"HEAP_STORAGE snapshots=%u regions=%u overflow_mask=%u",unsigned(sizeof(heap_snapshots_)),unsigned(sizeof(heap_regions_)),unsigned(heap_region_overflow_.load()));
   const auto&f=flow_diag_;
   ESP_LOGI(TAG,"FLOW gen=%u ms=%u since=%u feed_calls=%u feed_ok=%u feed_zero=%u fetch_calls=%u fetch_ok=%u no_data=%u",unsigned(f.generation.load()),unsigned(millis()),unsigned(f.since_ms.load()),unsigned(f.feed_calls.load()),unsigned(f.feed_success.load()),unsigned(f.feed_zero.load()),unsigned(f.fetch_calls.load()),unsigned(f.fetch_success.load()),unsigned(f.fetch_no_data.load()));
   ESP_LOGI(TAG,"FLOW_RING gen=%u first=%u last=%u min=%u max=%u samples=%u unit=permille_free",unsigned(f.generation.load()),unsigned(f.ring_first.load()),unsigned(f.ring_last.load()),unsigned(f.ring_min.load()),unsigned(f.ring_max.load()),unsigned(f.ring_samples.load()));

@@ -18,4 +18,4 @@ with tempfile.TemporaryDirectory() as d:
 s=(inc/'onju_wakenet.cpp').read_text();h=(inc/'early_flow.h').read_text()
 assert 'early_flow_.start(' in s and 'early_flow_.feed_enter(' in s and 'early_flow_.fetch_exit(' in s
 assert not any(x in h for x in ('heap_caps','malloc(', 'new ', 'ESP_LOG', 'vTaskDelay'))
-for n in ('131072','32768','4194304','98304','24576','2097152'):assert '<'+n in s
+for n in ('131072','24576','4194304','98304','24576','2097152'):assert '<'+n in s

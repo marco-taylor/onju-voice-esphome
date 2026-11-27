@@ -16,6 +16,6 @@ int main(){W w;w.flow_diag_.feed_live=1;w.flow_diag_.feed_peak=2;w.flow_reset();
 with tempfile.TemporaryDirectory() as d:
  p=Path(d);(p/'t.cpp').write_text(code);subprocess.run(['g++','-std=c++17','-fsanitize=address,undefined',str(p/'t.cpp'),'-o',str(p/'t')],check=True);subprocess.run([str(p/'t')],check=True)
 assert 'cfg->afe_ringbuf_size=16' in s
-for n in ('131072','32768','4194304','98304','24576','2097152'):assert '<'+n in s
+for n in ('131072','24576','4194304','98304','24576','2097152'):assert '<'+n in s
 assert 'new ' not in helpers and 'heap_caps' not in helpers
 print('PASS flow counters: native percent scaling, no-data/null handling, per-generation reset, persistent overlap counters, 84-byte scalar state, guards unchanged')

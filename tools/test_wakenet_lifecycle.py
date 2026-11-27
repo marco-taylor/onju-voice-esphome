@@ -112,7 +112,7 @@ code=r'''
 #include <iostream>
 using namespace esphome;using namespace esphome::onju_wakenet;
 alignas(16) uint8_t blob[1024]{};
-struct Rig{microphone::MicrophoneSource mic;bool allowed=true;WakeNet w;Rig(){feed_count=0;fetch_count=0;w.set_model_blob(blob,sizeof(blob));w.set_microphone_source(&mic);w.set_can_listen([&]{return allowed;});w.setup();}void pump(bool audio=true){w.loop();if(audio&&w.is_detecting_wake_word()){std::vector<uint8_t>d(256,1);mic.cb(d);}std::this_thread::sleep_for(std::chrono::milliseconds(2));}void finish(){for(int i=0;i<1000&&w.is_running();i++)pump();assert(!w.is_running());}~Rig(){if(w.is_running()){w.stop();finish();}}};
+struct Rig{microphone::MicrophoneSource mic;bool allowed=true;WakeNet w;Rig(){feed_count=0;fetch_count=0;w.set_model_blob(blob,sizeof(blob));w.set_microphone_source(&mic);w.set_can_listen([&]{return allowed;});w.setup();w.set_ha_available(true);}void pump(bool audio=true){w.loop();if(audio&&w.is_detecting_wake_word()){std::vector<uint8_t>d(256,1);mic.cb(d);}std::this_thread::sleep_for(std::chrono::milliseconds(2));}void finish(){for(int i=0;i<1000&&w.is_running();i++)pump();assert(!w.is_running());}~Rig(){if(w.is_running()){w.stop();finish();}}};
 int main(){
  stored.clear();
  // A-F: same boot snapshot through desired-state changes and every AFE recreate.

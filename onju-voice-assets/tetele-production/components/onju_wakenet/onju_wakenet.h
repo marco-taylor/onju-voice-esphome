@@ -55,6 +55,11 @@ class WakeNet final : public Component, public ota::OTAGlobalStateListener {
   bool is_enabled()const{return active_mask_.load()!=0;}
   void set_heap_context(std::function<uint64_t()> fn){heap_context_=std::move(fn);}
   void heap_snapshot(uint8_t id);
+  // Mainloop-only subscription events; never retain an APIConnection pointer.
+  void set_ha_available(bool available);
+  bool is_ha_available()const{return ha_session_.load()&1U;}
+  bool is_handover_current()const{const uint32_t s=ha_session_.load();return (s&3U)==3U && (s&~3U)==handover_session_;}
+  bool is_local_listening_healthy();
   void start();void stop();
   bool is_running()const{return state_!=STOPPED;}
   bool is_detecting_wake_word()const{return state_==LISTENING && accepting_.load();}
@@ -62,6 +67,10 @@ class WakeNet final : public Component, public ota::OTAGlobalStateListener {
   uint32_t get_successful_inferences()const{return inferences_.load();}
   Trigger<std::string> *get_wake_word_detected_trigger(){return &detected_trigger_;}
  protected:
+  // Bits 0=VA subscribed, 1=handover committed; upper bits identify the subscription epoch.
+  std::atomic<uint32_t> ha_session_{0},pending_detection_{0},offline_detections_{0};
+  std::atomic<bool> afe_alive_{false};
+  uint32_t handover_session_{0};
   struct HeapSnapshot {
     multi_heap_info_t primary{};
     uint32_t ms{0},generation{0},psram{0},tasks{0},status{0};

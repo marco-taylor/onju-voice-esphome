@@ -262,7 +262,10 @@ onju_wakenet:
                     then:
                       - logger.log: "HANDOVER released; optional configured delay elapsed -> VA START"
                       - if:
-                          condition: voice_assistant.connected
+                          condition:
+                            and:
+                              - voice_assistant.connected
+                              - lambda: return id(wakenet).is_handover_current();
                           then:
                             - voice_assistant.start:
                                 wake_word: !lambda return wake_word;
@@ -396,23 +399,37 @@ voice_assistant:
   on_timer_tick:
     - lambda: id(onju_timers).timers_changed();
   on_client_connected:
+    - lambda: id(wakenet).set_ha_available(true);
     - if:
         condition:
           and:
             - switch.is_on: use_wake_word
             - binary_sensor.is_off: mute_switch
         then:
-          - lambda: id(onju_wakeword_startup).request_start("ha_connected");
+          - if:
+              condition:
+                lambda: return id(wakenet).is_local_listening_healthy() && !id(onju_wakeword_recover).is_running() && !id(wakenet).get_wake_word_detected_trigger()->is_action_running();
+              then:
+                - logger.log: "HA reconnected; healthy local listening retained"
+              else:
+                - lambda: id(onju_wakeword_startup).request_start("ha_connected");
   on_client_disconnected:
+    - lambda: id(wakenet).set_ha_available(false);
     - if:
         condition:
           and:
             - switch.is_on: use_wake_word
             - binary_sensor.is_off: mute_switch
         then:
-          - voice_assistant.stop:
-          - onju_wakenet.stop:
-          - lambda: id(onju_wakeword_startup).request_start("ha_disconnected");
+          - if:
+              condition:
+                lambda: return id(wakenet).is_local_listening_healthy() && !id(onju_wakeword_recover).is_running() && !id(wakenet).get_wake_word_detected_trigger()->is_action_running();
+              then:
+                - logger.log: "HA disconnected; healthy local listening retained"
+              else:
+                - voice_assistant.stop:
+                - onju_wakenet.stop:
+                - lambda: id(onju_wakeword_startup).request_start("ha_disconnected");
   on_error:
     - media_player.play_media: "${error_sound_url}"
     - light.turn_on:

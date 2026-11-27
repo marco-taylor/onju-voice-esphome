@@ -173,10 +173,22 @@ void WakeNet::on_ota_global_state(ota::OTAState state,float progress,uint8_t err
   if(state==ota::OTA_STARTED){ota_blocked_=true;stop();}
   else if(state==ota::OTA_ERROR){ota_blocked_=false;if(is_enabled()&&on_enabled_)on_enabled_();}
 }
+void WakeNet::set_ha_available(bool available){
+  const uint32_t old=ha_session_.load();
+  if(bool(old&1U)==available)return; // Duplicate events must not invalidate a current handover.
+  ha_session_=((old&~3U)+4U)|(old&2U)|(available?1U:0U);
+  diag(available?"HA_VA_AVAILABLE":"HA_VA_OFFLINE");
+}
+bool WakeNet::is_local_listening_healthy(){
+  return state_==LISTENING && ready_.load() && accepting_.load() && afe_alive_.load() &&
+    !stop_requested_.load() && !cancelled_.load() && !failed_.load() && !(ha_session_.load()&2U) &&
+    gen_operational_.load() && first_feed_done_.load() && !feed_done_.load() && source_->is_running() && can_listen_();
+}
 void WakeNet::start(){
   start_diag_.generation.fetch_add(1);start_diag_.trigger=next_diag_trigger_.exchange("OTHER");start_diag_.phase="START_ENTRY";start_diag_.error="NONE";
   diag("START_ENTRY",0,true);
   if(ota_blocked_.load()||!is_ready()||is_failed()||state_!=STOPPED||!is_enabled()||source_->is_muted()||!can_listen_()){diag("AFE_ERR_START_GUARD",(ota_blocked_.load()?1:0)|(!is_ready()?2:0)|(is_failed()?4:0)|(state_!=STOPPED?8:0)|(!is_enabled()?16:0)|(source_->is_muted()?32:0),true);return;}
+  pending_detection_=0;ha_session_.fetch_and(~2U);handover_session_=0;
   gen_pcm_=false;gen_feed_=false;gen_fetch_=false;gen_mic_=false;gen_operational_=false;
   flow_reset();
   xSemaphoreTake(feed_signal_,0);first_feed_done_=false;
@@ -198,13 +210,23 @@ void WakeNet::loop(){
     if(uint32_t(millis()-heap_stable_since_)>=30000)heap_snapshot(3);
   }
   if(!is_enabled()||source_->is_muted()||!can_listen_())stop();
+  // Commit only on the mainloop: subscription callbacks and handover admission are serialized.
+  const uint32_t pending=pending_detection_.exchange(0);
+  if(pending){
+    uint32_t expected=(pending&~3U)|1U;
+    if(!stop_requested_.load() && word_enabled((pending&3U)-1U) && is_local_listening_healthy() &&
+       ha_session_.compare_exchange_strong(expected,expected|2U)){
+      handover_session_=pending&~3U;detected_id_=pending&3U;stop_requested_=true;
+      diag("ONLINE_WAKEWORD_HANDOVER_COMMITTED",detected_id_.load());
+    }else{offline_detections_++;diag("WAKEWORD_SESSION_DISCARDED",pending&3U);}
+  }
   if(ready_.load()&&state_==STARTING&&!stop_requested_.load()){diag("AFE_START_17_MIC_START_REQUESTED");source_->start();diag("AFE_START_18_MIC_START_RETURNED_VOID",source_->is_running());accepting_=true;state_=LISTENING;}
   if(done_.load()&&task_.deallocate()){
     accepting_=false;source_->stop();state_=STOPPED;
     if(failed_.load())status_momentary_error("afe_start",1000);
     heap_snapshot(start_diag_.generation.load()==2?5:8);
     const int id=detected_id_.exchange(0);
-    if(id>=1&&id<=2&&!cancelled_.load()&&word_enabled(id-1)&&!source_->is_muted()&&can_listen_())detected_trigger_.trigger(PHRASES[id-1]);
+    if(id>=1&&id<=2&&is_handover_current()&&!cancelled_.load()&&word_enabled(id-1)&&!source_->is_muted()&&can_listen_())detected_trigger_.trigger(PHRASES[id-1]);
   }
 }
 void WakeNet::feeder(void*arg){
@@ -340,7 +362,7 @@ void WakeNet::worker(void*arg){
   // 6x the identified 4096-B feed stack; full recovery still needs hardware validation.
   if(heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<98304||heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<24576||heap_caps_get_free_size(MALLOC_CAP_SPIRAM)<2097152){self->diag("AFE_ERR_MEMORY_POST",0,true);goto cleanup;}
   self->diag("AFE_START_13_AFE_BUFFERS_CREATED",0,true);
-  self->afe_iface_=iface;self->afe_data_=data;
+  self->afe_iface_=iface;self->afe_data_=data;self->afe_alive_=true;
   self->diag("AFE_START_14_FEED_TASK_CREATE_BEGIN");
   if(!self->feed_task_.create(feeder,"wn_afe_feed",4096,self,3,false)){self->diag("AFE_ERR_FEED_TASK",0,true);goto cleanup;}
   self->diag("AFE_START_15_FEED_TASK_CREATED",reinterpret_cast<intptr_t>(self->feed_task_.get_handle()),true);
@@ -384,11 +406,18 @@ void WakeNet::worker(void*arg){
       if(id<1||id>2||result->wake_word_index!=1){self->diag("AFE_ERR_DETECTION_ID",id,true);self->failed_=true;break;}
       self->diag("GEN_WAKEWORD_DETECTED",id);
       self->detections_++;
-      if(self->word_enabled(id-1)){self->detected_id_=id;self->stop_requested_=true;break;}
+      if(self->word_enabled(id-1)){
+        const uint32_t session=self->ha_session_.load();
+        if(!(session&1U)){self->offline_detections_++;continue;}
+        if(!(session&2U)){
+          uint32_t empty=0;self->pending_detection_.compare_exchange_strong(empty,(session&~3U)|uint32_t(id));
+        }
+      }
     }
   }
 cleanup:
   if(!self->ready_.load()&&self->cancelled_.load())self->diag("AFE_ERR_CANCELLED",0,true);
+  self->afe_alive_=false;
   self->diag("AFE_CLEANUP_ENTRY",self->cancelled_.load(),true);
   self->accepting_=false;self->stop_requested_=true;
   // Keep fetch draining until feed exits; feed can block on a full vendor output ring.
@@ -489,6 +518,7 @@ void WakeNet::flow_fetch(bool valid,int status,float free_pct,uint32_t elapsed){
 }
 void WakeNet::dump_config(){
   for(uint8_t id=1;id<=8;id++)heap_dump_one(id);
+  ESP_LOGI(TAG,"HA_LOCAL available=%u session=%u committed=%u pending=%u discarded=%u healthy=%u",unsigned(is_ha_available()),unsigned(ha_session_.load()>>2),unsigned(bool(ha_session_.load()&2U)),unsigned(pending_detection_.load()&3U),unsigned(offline_detections_.load()),unsigned(is_local_listening_healthy()));
   ESP_LOGI(TAG,"HEAP_STORAGE snapshots=%u regions=%u overflow_mask=%u",unsigned(sizeof(heap_snapshots_)),unsigned(sizeof(heap_regions_)),unsigned(heap_region_overflow_.load()));
   const auto&f=flow_diag_;
   ESP_LOGI(TAG,"FLOW gen=%u ms=%u since=%u feed_calls=%u feed_ok=%u feed_zero=%u fetch_calls=%u fetch_ok=%u no_data=%u",unsigned(f.generation.load()),unsigned(millis()),unsigned(f.since_ms.load()),unsigned(f.feed_calls.load()),unsigned(f.feed_success.load()),unsigned(f.feed_zero.load()),unsigned(f.fetch_calls.load()),unsigned(f.fetch_success.load()),unsigned(f.fetch_no_data.load()));

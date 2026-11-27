@@ -59,6 +59,16 @@ class WakeNet final : public Component, public ota::OTAGlobalStateListener {
   uint32_t get_successful_inferences()const{return inferences_.load();}
   Trigger<std::string> *get_wake_word_detected_trigger(){return &detected_trigger_;}
  protected:
+  // Boot-scoped scalar diagnostics; never used for lifecycle decisions.
+  struct DropDiagnostics {
+    std::atomic<uint32_t> invalid{0},full{0},short_read{0},feed_zero{0};
+    std::atomic<uint32_t> pcm_calls{0},pcm_bytes{0},eligible{0},write_short{0};
+    std::atomic<uint32_t> feed_calls{0},feed_negative{0};
+    std::atomic<uint32_t> ring_max{0},ring_min_free{16384};
+    std::atomic<uint32_t> feed_hwm{UINT32_MAX},worker_hwm{UINT32_MAX};
+    std::atomic<bool> feed_sample{true},worker_sample{true};
+  } drop_diag_;
+  void diag_ring(uint32_t free_bytes);
   struct DiagEvent { const char *event; uint32_t ms; intptr_t native; uint32_t free,min,largest,psram; bool ready; std::atomic<bool> published{false}; };
   DiagEvent diag_events_[64]{};
   std::atomic<uint32_t> diag_count_{0};

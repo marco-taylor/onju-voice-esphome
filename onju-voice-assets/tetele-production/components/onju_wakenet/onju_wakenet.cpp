@@ -124,11 +124,20 @@ void WakeNet::setup(){
   ota::get_global_ota_callback()->add_global_state_listener(this);
   ESP_LOGI(TAG,"Boot reset=%d blob=%p size=%u aligned16=yes; two WakeNet10 models, two HA assignments",int(esp_reset_reason()),blob_,unsigned(blob_size_));
   source_->add_data_callback([this](const std::vector<uint8_t>&data){
+    drop_diag_.pcm_calls++;drop_diag_.pcm_bytes+=data.size();
     if(!accepting_.load() || source_->is_muted())return;
+    drop_diag_.eligible++;
     if(!gen_pcm_.exchange(true))diag("GEN_FIRST_PCM",data.size());
     if(audio_bytes_.load()==0)diag("AFE_START_20_FIRST_PCM",data.size());
-    if((data.size()&1) || ring_->free()<data.size()){drops_++;return;}
-    audio_bytes_+=ring_->write(const_cast<uint8_t*>(data.data()),data.size());
+    uint32_t observed_free=16384;
+    if((data.size()&1) || (observed_free=ring_->free())<data.size()){
+      if(data.size()&1)drop_diag_.invalid++;else{drop_diag_.full++;diag_ring(observed_free);}
+      drops_++;return;
+    }
+    diag_ring(observed_free);
+    const size_t written=ring_->write(const_cast<uint8_t*>(data.data()),data.size());
+    if(written!=data.size())drop_diag_.write_short++;
+    audio_bytes_+=written;
   });
 }
 void WakeNet::set_voice_activity_detection(bool enabled){
@@ -204,8 +213,9 @@ void WakeNet::feeder(void*arg){
   uint64_t squares=0;int64_t sum=0;uint32_t count=0,clipped=0;int peak=0;bool first_window=true;
   uint32_t ns_last_attempt=UINT32_MAX;
   while(frame&&!self->stop_requested_.load()){
+    if(self->drop_diag_.feed_sample.load(std::memory_order_relaxed)&&self->drop_diag_.feed_sample.exchange(false))self->drop_diag_.feed_hwm=uxTaskGetStackHighWaterMark(nullptr);
     if(self->ring_->available()<bytes){vTaskDelay(pdMS_TO_TICKS(2));continue;}
-    if(self->ring_->read(frame,bytes,0)!=bytes){self->drops_++;continue;}
+    if(self->ring_->read(frame,bytes,0)!=bytes){self->drop_diag_.short_read++;self->drops_++;continue;}
     // Only this task controls NS once feed starts. No concurrent feed/control or destroy.
     // Native disable returns 0 (not 1); neither operation frees the NS model/state.
     const uint32_t ns_version=self->ns_request_version_.load();
@@ -221,9 +231,10 @@ void WakeNet::feeder(void*arg){
       }
     }
     for(int i=0;i<self->feed_samples_;i++){const int x=frame[i];sum+=x;squares+=int64_t(x)*x;peak=std::max(peak,std::abs(x));clipped+=(x>=32767||x<=-32768);count++;}
+    self->drop_diag_.feed_calls++;
     const int result=iface->feed(data,frame);
-    if(result<0){self->diag("AFE_ERR_FEED_NATIVE",result,true);self->failed_=true;self->stop_requested_=true;break;}
-    if(result==0){self->drops_++;continue;}
+    if(result<0){self->drop_diag_.feed_negative++;self->diag("AFE_ERR_FEED_NATIVE",result,true);self->failed_=true;self->stop_requested_=true;break;}
+    if(result==0){self->drop_diag_.feed_zero++;self->drops_++;continue;}
     if(!self->gen_feed_.exchange(true))self->diag("GEN_FIRST_FEED",result);
     if(self->feeds_.fetch_add(1)==0)self->diag("AFE_START_21_FIRST_AFE_FEED",result);
     self->first_feed_done_=true;xSemaphoreGive(self->feed_signal_);
@@ -314,6 +325,7 @@ void WakeNet::worker(void*arg){
   self->diag("AFE_START_15_FEED_TASK_CREATED",reinterpret_cast<intptr_t>(self->feed_task_.get_handle()),true);
   feeder_created=true;self->ready_=true;self->diag("AFE_START_16_READY_SET_TRUE",0,true);
   while(!self->stop_requested_.load()){
+    if(self->drop_diag_.worker_sample.load(std::memory_order_relaxed)&&self->drop_diag_.worker_sample.exchange(false))self->drop_diag_.worker_hwm=uxTaskGetStackHighWaterMark(nullptr);
     // The pinned one-mic AFE reports ESP_FAIL for an incomplete ring-buffer read.
     // Wait for actual successful feed, not elapsed startup time. Stop/feeder exit
     // also wake this semaphore, so cancellation never depends on more audio.
@@ -365,7 +377,21 @@ cleanup:
   if(models)esp_srmodel_deinit(models);
   memory("AFE stopped");self->done_=true;vTaskSuspend(nullptr);
 }
+void WakeNet::diag_ring(uint32_t free_bytes){
+  // Sample before the original write/full decision; no extra ring query or history.
+  if(free_bytes<drop_diag_.ring_min_free.load())drop_diag_.ring_min_free=free_bytes;
+  const uint32_t used=16384-free_bytes;
+  if(used>drop_diag_.ring_max.load())drop_diag_.ring_max=used;
+}
 void WakeNet::dump_config(){
+  // Tasks sample their own stacks, avoiding races with task teardown. Values shown
+  // are from the previous request; dump again after tasks had an opportunity to run.
+  drop_diag_.feed_sample=true;drop_diag_.worker_sample=true;
+  ESP_LOGI(TAG,"DROP_DIAG total=%u invalid=%u full=%u short_read=%u feed_zero=%u write_short=%u",unsigned(drops_.load()),unsigned(drop_diag_.invalid.load()),unsigned(drop_diag_.full.load()),unsigned(drop_diag_.short_read.load()),unsigned(drop_diag_.feed_zero.load()),unsigned(drop_diag_.write_short.load()));
+  ESP_LOGI(TAG,"DROP_PCM calls=%u bytes=%u eligible=%u accepted_bytes=%u",unsigned(drop_diag_.pcm_calls.load()),unsigned(drop_diag_.pcm_bytes.load()),unsigned(drop_diag_.eligible.load()),unsigned(audio_bytes_.load()));
+  ESP_LOGI(TAG,"DROP_FEED calls=%u success=%u zero=%u negative=%u",unsigned(drop_diag_.feed_calls.load()),unsigned(feeds_.load()),unsigned(drop_diag_.feed_zero.load()),unsigned(drop_diag_.feed_negative.load()));
+  ESP_LOGI(TAG,"DROP_RING sampled_max_fill=%u sampled_min_free=%u capacity=16384",unsigned(drop_diag_.ring_max.load()),unsigned(drop_diag_.ring_min_free.load()));
+  ESP_LOGI(TAG,"DROP_STACK feed_hwm=%u worker_hwm=%u snapshot_caller_hwm=%u units=bytes state_bytes=%u",unsigned(drop_diag_.feed_hwm.load()),unsigned(drop_diag_.worker_hwm.load()),unsigned(uxTaskGetStackHighWaterMark(nullptr)),unsigned(sizeof(DropDiagnostics)));
   dump_diag();
   ESP_LOGCONFIG(TAG,"VAD desired=%s boot_loaded=%s active=%d restart_required=%s state=%d transitions=%u; changes apply after device restart",YESNO(vad_requested_.load()),YESNO(vad_boot_loaded_),vad_applied_.load(),YESNO(is_vad_restart_required()),vad_state_.load(),unsigned(vad_transitions_.load()));
   ESP_LOGCONFIG(TAG,"NS requested=%s confirmed=%d; runtime bypass retains allocations",YESNO(ns_requested_.load()),ns_applied_.load());

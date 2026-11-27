@@ -11,6 +11,7 @@
 #include "freertos/semphr.h"
 #include "esp_heap_caps.h"
 #include <atomic>
+#include "early_flow.h"
 #include <functional>
 namespace esphome::onju_wakenet {
 class WakeNet final : public Component, public ota::OTAGlobalStateListener {
@@ -103,6 +104,8 @@ class WakeNet final : public Component, public ota::OTAGlobalStateListener {
     std::atomic<uint32_t> ring_first{UINT32_MAX},ring_last{UINT32_MAX},ring_min{1000},ring_max{0},ring_samples{0};
     std::atomic<uint32_t> feed_live{0},fetch_live{0},feed_peak{0},fetch_peak{0},mismatch{0};
   } flow_diag_;
+  EarlyFlow early_flow_;
+  void early_dump();
   void flow_reset();
   void flow_fetch(bool valid,int status,float free_pct,uint32_t elapsed);
   void diag_ring(uint32_t free_bytes);

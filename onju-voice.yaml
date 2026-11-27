@@ -65,6 +65,7 @@ esp32:
       # need to set a s3 compatible board for the adf-sdk to compile
       # board specific code is not used though
       CONFIG_ESP32_S3_BOX_BOARD: "y"
+      CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP: "y"
 
 psram:
   mode: octal

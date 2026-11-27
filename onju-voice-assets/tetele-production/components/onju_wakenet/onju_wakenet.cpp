@@ -304,8 +304,9 @@ void WakeNet::worker(void*arg){
   if(self->feed_samples_<=0||self->feed_samples_>2048||iface->get_feed_channel_num(data)!=1||iface->get_fetch_channel_num(data)!=1||iface->get_samp_rate(data)!=16000||iface->get_fetch_chunksize(data)<=0||iface->get_fetch_chunksize(data)>2048){self->diag("AFE_ERR_FRAME_SIZE",self->feed_samples_,true);goto cleanup;}
   self->diag("AFE_START_12_FRAME_SIZES_VALID",self->feed_samples_);self->diag("AFE_FETCH_CHUNK",iface->get_fetch_chunksize(data));
   ESP_LOGI(TAG,"AFE ready M/16000/s16 feed=%d fetch=%d; IDs 1=Alexa 2=Hallo ESP; WN only",self->feed_samples_,iface->get_fetch_chunksize(data));
-  // Fail closed rather than consuming the VA/audio reserve. Runtime peaks remain to be measured.
-  if(heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<98304||heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<49152||heap_caps_get_free_size(MALLOC_CAP_SPIRAM)<2097152){self->diag("AFE_ERR_MEMORY_POST",0,true);goto cleanup;}
+  // Keep total/PSRAM reserve. Test 24 KiB contiguous headroom after native create:
+  // 6x the identified 4096-B feed stack; full recovery still needs hardware validation.
+  if(heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<98304||heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<24576||heap_caps_get_free_size(MALLOC_CAP_SPIRAM)<2097152){self->diag("AFE_ERR_MEMORY_POST",0,true);goto cleanup;}
   self->diag("AFE_START_13_AFE_BUFFERS_CREATED",0,true);
   self->afe_iface_=iface;self->afe_data_=data;
   self->diag("AFE_START_14_FEED_TASK_CREATE_BEGIN");

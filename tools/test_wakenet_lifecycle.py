@@ -21,6 +21,7 @@ common=r'''
 #include <chrono>
 #include <map>
 #include <tuple>
+inline unsigned uxTaskGetStackHighWaterMark(void*){return 1024;} // Host fixture only.
 inline size_t heap_free=210000,heap_largest=140000,psram_free=8000000;
 inline int creates=0,destroys=0,loads=0,frees=0,detects=0,allocs=0;
 inline int input_rate=16000,input_channels=1,input_samples=128;

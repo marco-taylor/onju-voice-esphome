@@ -177,6 +177,7 @@ void WakeNet::start(){
   diag("START_ENTRY",0,true);
   if(ota_blocked_.load()||!is_ready()||is_failed()||state_!=STOPPED||!is_enabled()||source_->is_muted()||!can_listen_()){diag("AFE_ERR_START_GUARD",(ota_blocked_.load()?1:0)|(!is_ready()?2:0)|(is_failed()?4:0)|(state_!=STOPPED?8:0)|(!is_enabled()?16:0)|(source_->is_muted()?32:0),true);return;}
   gen_pcm_=false;gen_feed_=false;gen_fetch_=false;gen_mic_=false;gen_operational_=false;
+  flow_reset();
   xSemaphoreTake(feed_signal_,0);first_feed_done_=false;
   stop_requested_=false;cancelled_=false;ready_=false;diag("READY_FALSE_NEW_START");done_=false;detected_id_=0;failed_=false;feed_done_=false;ring_->reset();state_=STARTING;diag("STATE_RESET");
   if(!task_.create(worker,"wn_afe_fetch",8192,this,3,false)){diag("AFE_ERR_WORKER_TASK",0,true);state_=STOPPED;status_momentary_error("task_alloc",1000);}else diag("AFE_WORKER_TASK_CREATED",reinterpret_cast<intptr_t>(task_.get_handle()));
@@ -202,6 +203,9 @@ void WakeNet::loop(){
 }
 void WakeNet::feeder(void*arg){
   auto*self=static_cast<WakeNet*>(arg);
+  const uint32_t flow_generation=self->flow_diag_.generation.load();
+  const uint32_t flow_live=++self->flow_diag_.feed_live;
+  if(flow_live>self->flow_diag_.feed_peak.load())self->flow_diag_.feed_peak=flow_live;
   self->diag("AFE_FEED_TASK_ENTRY");
   const auto*iface=static_cast<const esp_afe_sr_iface_t*>(self->afe_iface_);
   auto*data=static_cast<esp_afe_sr_data_t*>(self->afe_data_);
@@ -231,10 +235,13 @@ void WakeNet::feeder(void*arg){
       }
     }
     for(int i=0;i<self->feed_samples_;i++){const int x=frame[i];sum+=x;squares+=int64_t(x)*x;peak=std::max(peak,std::abs(x));clipped+=(x>=32767||x<=-32768);count++;}
+    if(data!=self->afe_data_||flow_generation!=self->flow_diag_.generation.load())self->flow_diag_.mismatch++;
+    self->flow_diag_.feed_calls++;
     self->drop_diag_.feed_calls++;
     const int result=iface->feed(data,frame);
     if(result<0){self->drop_diag_.feed_negative++;self->diag("AFE_ERR_FEED_NATIVE",result,true);self->failed_=true;self->stop_requested_=true;break;}
-    if(result==0){self->drop_diag_.feed_zero++;self->drops_++;continue;}
+    if(result==0){self->flow_diag_.feed_zero++;self->drop_diag_.feed_zero++;self->drops_++;continue;}
+    self->flow_diag_.feed_success++;
     if(!self->gen_feed_.exchange(true))self->diag("GEN_FIRST_FEED",result);
     if(self->feeds_.fetch_add(1)==0)self->diag("AFE_START_21_FIRST_AFE_FEED",result);
     self->first_feed_done_=true;xSemaphoreGive(self->feed_signal_);
@@ -246,11 +253,16 @@ void WakeNet::feeder(void*arg){
       first_window=false;sum=0;squares=0;count=0;clipped=0;peak=0;
     }
   }
+  self->flow_diag_.feed_live--;
   if(frame)heap_caps_free(frame);
   self->diag("AFE_FEED_TASK_EXIT",self->stop_requested_.load());self->feed_done_=true;xSemaphoreGive(self->feed_signal_);vTaskSuspend(nullptr);
 }
 void WakeNet::worker(void*arg){
-  auto*self=static_cast<WakeNet*>(arg);srmodel_list_t*models=nullptr;afe_config_t*cfg=nullptr;
+  auto*self=static_cast<WakeNet*>(arg);
+  const uint32_t flow_generation=self->flow_diag_.generation.load();
+  const uint32_t flow_live=++self->flow_diag_.fetch_live;
+  if(flow_live>self->flow_diag_.fetch_peak.load())self->flow_diag_.fetch_peak=flow_live;
+  srmodel_list_t*models=nullptr;afe_config_t*cfg=nullptr;
   const esp_afe_sr_iface_t*iface=nullptr;esp_afe_sr_data_t*data=nullptr;bool feeder_created=false;
   bool wait_for_feed=true,fetch_enabled=false,no_data_reported=false;
   self->diag("AFE_START_00_ENTRY",0,true);
@@ -337,7 +349,10 @@ void WakeNet::worker(void*arg){
       if(!fetch_enabled){self->diag("AFE_FETCH_ENABLED");fetch_enabled=true;}
     }
     xSemaphoreTake(self->feed_signal_,0); // Discard stale feed notification before this read.
+    if(data!=self->afe_data_||flow_generation!=self->flow_diag_.generation.load())self->flow_diag_.mismatch++;
+    self->flow_diag_.fetch_calls++;
     const int64_t begin=esp_timer_get_time();auto*result=iface->fetch_with_delay(data,pdMS_TO_TICKS(100));
+    self->flow_fetch(result!=nullptr,result?result->ret_value:-1,result?result->ringbuff_free_pct:-1.0f,uint32_t(esp_timer_get_time()-begin));
     self->start_diag_.fetch_generation=self->start_diag_.afe_generation.load();
     self->start_diag_.fetch_valid=(result!=nullptr);
     if(result){self->start_diag_.fetch_result=result->ret_value;self->start_diag_.wakeup=int(result->wakeup_state);self->start_diag_.model_id=result->wakenet_model_index;self->start_diag_.word_index=result->wake_word_index;}
@@ -375,6 +390,7 @@ cleanup:
   if(data&&iface){self->diag("AFE_HANDLE_DESTROY_BEGIN",reinterpret_cast<intptr_t>(data));iface->destroy(data);self->diag("AFE_HANDLE_DESTROYED");}
   if(cfg)afe_config_free(cfg);
   if(models)esp_srmodel_deinit(models);
+  self->flow_diag_.fetch_live--;
   memory("AFE stopped");self->done_=true;vTaskSuspend(nullptr);
 }
 void WakeNet::diag_ring(uint32_t free_bytes){
@@ -383,7 +399,31 @@ void WakeNet::diag_ring(uint32_t free_bytes){
   const uint32_t used=16384-free_bytes;
   if(used>drop_diag_.ring_max.load())drop_diag_.ring_max=used;
 }
+void WakeNet::flow_reset(){
+  auto&f=flow_diag_;f.generation=start_diag_.generation.load();f.since_ms=millis();
+  f.feed_calls=0;f.feed_success=0;f.feed_zero=0;f.fetch_calls=0;f.fetch_success=0;f.fetch_no_data=0;
+  f.fetch_sum_us=0;f.fetch_max_us=0;f.fetch_long=0;
+  f.ring_first=UINT32_MAX;f.ring_last=UINT32_MAX;f.ring_min=1000;f.ring_max=0;f.ring_samples=0;
+  // Live/peak/mismatch counts survive generations so stale workers cannot be hidden by reset.
+}
+void WakeNet::flow_fetch(bool valid,int status,float free_pct,uint32_t elapsed){
+  auto&f=flow_diag_;f.fetch_sum_us+=elapsed;
+  if(elapsed>f.fetch_max_us.load())f.fetch_max_us=elapsed;
+  if(elapsed>32000)f.fetch_long++;
+  if(valid&&status>=0)f.fetch_success++;
+  if(valid&&status==ESP_FAIL)f.fetch_no_data++;
+  if(valid&&free_pct>=0.0f&&free_pct<=1.0f){
+    const uint32_t p=uint32_t(free_pct*1000.0f);
+    if(f.ring_samples.load()==0)f.ring_first=p;
+    f.ring_last=p;if(p<f.ring_min.load())f.ring_min=p;if(p>f.ring_max.load())f.ring_max=p;
+    f.ring_samples++;
+  }
+}
 void WakeNet::dump_config(){
+  const auto&f=flow_diag_;
+  ESP_LOGI(TAG,"FLOW gen=%u ms=%u since=%u feed_calls=%u feed_ok=%u feed_zero=%u fetch_calls=%u fetch_ok=%u no_data=%u",unsigned(f.generation.load()),unsigned(millis()),unsigned(f.since_ms.load()),unsigned(f.feed_calls.load()),unsigned(f.feed_success.load()),unsigned(f.feed_zero.load()),unsigned(f.fetch_calls.load()),unsigned(f.fetch_success.load()),unsigned(f.fetch_no_data.load()));
+  ESP_LOGI(TAG,"FLOW_RING gen=%u first=%u last=%u min=%u max=%u samples=%u unit=permille_free",unsigned(f.generation.load()),unsigned(f.ring_first.load()),unsigned(f.ring_last.load()),unsigned(f.ring_min.load()),unsigned(f.ring_max.load()),unsigned(f.ring_samples.load()));
+  ESP_LOGI(TAG,"FLOW_TIME gen=%u sum_us=%u max_us=%u over32ms=%u feed_live=%u fetch_live=%u feed_peak=%u fetch_peak=%u mismatch=%u state_bytes=%u",unsigned(f.generation.load()),unsigned(f.fetch_sum_us.load()),unsigned(f.fetch_max_us.load()),unsigned(f.fetch_long.load()),unsigned(f.feed_live.load()),unsigned(f.fetch_live.load()),unsigned(f.feed_peak.load()),unsigned(f.fetch_peak.load()),unsigned(f.mismatch.load()),unsigned(sizeof(flow_diag_)));
   // Tasks sample their own stacks, avoiding races with task teardown. Values shown
   // are from the previous request; dump again after tasks had an opportunity to run.
   drop_diag_.feed_sample=true;drop_diag_.worker_sample=true;

@@ -2,9 +2,9 @@ from pathlib import Path
 import subprocess,tempfile,re
 s=Path('/config/onju-voice-assets/tetele-production/components/onju_wakenet/onju_wakenet.cpp').read_text()
 h=Path('/config/onju-voice-assets/tetele-production/components/onju_wakenet/onju_wakenet.h').read_text()
-fields=h[h.index('  struct DropDiagnostics {'):h.index('  void diag_ring')]
+fields=h[h.index('  struct DropDiagnostics {'):h.index('  // Per-generation counters')]
 cb=s.split('source_->add_data_callback([this](const std::vector<uint8_t>&data){',1)[1].split('\n  });',1)[0]
-ring=s.split('void WakeNet::diag_ring(uint32_t free_bytes){',1)[1].split('\n}\nvoid WakeNet::dump_config()',1)[0]
+ring=s.split('void WakeNet::diag_ring(uint32_t free_bytes){',1)[1].split('\n}\nvoid WakeNet::flow_reset()',1)[0]
 feed=s[s.index('    if(result<0){self->drop_diag_'):s.index('    if(!self->gen_feed_.exchange')]
 code=r'''
 #include <atomic>
@@ -15,6 +15,7 @@ struct Source{bool muted=false;bool is_muted(){return muted;}};
 struct Ring{unsigned free_n=16384,free_calls=0,writes=0,write_result=512;unsigned free(){free_calls++;return free_n;}unsigned write(uint8_t*,unsigned n){writes++;return write_result<n?write_result:n;}};
 struct W {
 FIELDS
+struct {unsigned feed_zero=0,feed_success=0;} flow_diag_;
 Source src;Source *source_=&src;Ring rb;Ring *ring_=&rb;
 std::atomic<bool> accepting_{true},gen_pcm_{false},failed_{false},stop_requested_{false};
 std::atomic<uint32_t> audio_bytes_{0},drops_{0};

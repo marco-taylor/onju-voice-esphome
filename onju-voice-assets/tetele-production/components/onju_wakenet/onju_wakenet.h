@@ -68,6 +68,15 @@ class WakeNet final : public Component, public ota::OTAGlobalStateListener {
     std::atomic<uint32_t> feed_hwm{UINT32_MAX},worker_hwm{UINT32_MAX};
     std::atomic<bool> feed_sample{true},worker_sample{true};
   } drop_diag_;
+  // Per-generation counters only; uint32 sums wrap modulo 2^32 (window deltas <71 min).
+  struct FlowDiagnostics {
+    std::atomic<uint32_t> generation{0},since_ms{0},feed_calls{0},feed_success{0},feed_zero{0};
+    std::atomic<uint32_t> fetch_calls{0},fetch_success{0},fetch_no_data{0},fetch_sum_us{0},fetch_max_us{0},fetch_long{0};
+    std::atomic<uint32_t> ring_first{UINT32_MAX},ring_last{UINT32_MAX},ring_min{1000},ring_max{0},ring_samples{0};
+    std::atomic<uint32_t> feed_live{0},fetch_live{0},feed_peak{0},fetch_peak{0},mismatch{0};
+  } flow_diag_;
+  void flow_reset();
+  void flow_fetch(bool valid,int status,float free_pct,uint32_t elapsed);
   void diag_ring(uint32_t free_bytes);
   struct DiagEvent { const char *event; uint32_t ms; intptr_t native; uint32_t free,min,largest,psram; bool ready; std::atomic<bool> published{false}; };
   DiagEvent diag_events_[64]{};

@@ -509,12 +509,14 @@ esp32_touch:
 
 binary_sensor:
   - platform: template
-    name: VAD Restart Required
+    name: VAD Neustart erforderlich
     id: vad_restart_required
     entity_category: diagnostic
     device_class: problem
     icon: mdi:restart-alert
-    lambda: return id(wakenet).is_vad_restart_required();
+    lambda: |-
+      if (!id(wakenet).is_vad_load_confirmed()) return {};
+      return id(wakenet).is_vad_restart_required();
   - platform: esp32_touch
     id: volume_down
     pin: GPIO4
@@ -928,6 +930,20 @@ script:
           }
 
 switch:
+  - platform: template
+    id: auto_gain
+    name: Auto Gain
+    icon: mdi:microphone-settings
+    entity_category: config
+    restore_mode: RESTORE_DEFAULT_OFF
+    lambda: return id(onju_microphone).is_auto_gain_active();
+    turn_on_action:
+      - lambda: |-
+          id(auto_gain).publish_state(id(onju_microphone).set_auto_gain(true));
+    turn_off_action:
+      - lambda: |-
+          id(onju_microphone).set_auto_gain(false);
+          id(auto_gain).publish_state(false);
   - platform: onju_wakenet
     type: voice_activity_detection
     name: Voice Activity Detection
@@ -1033,3 +1049,34 @@ onju_identity:
 
 onju_update_metrics:
   id: onju_memory_metrics
+
+sensor:
+  - platform: template
+    id: microphone_input_rms
+    name: Mikrofon RMS vor Auto Gain
+    entity_category: diagnostic
+    update_interval: 5s
+    accuracy_decimals: 1
+    lambda: return id(onju_microphone).get_input_rms();
+  - platform: template
+    id: microphone_output_rms
+    name: Mikrofon RMS
+    entity_category: diagnostic
+    update_interval: 5s
+    accuracy_decimals: 1
+    lambda: return id(onju_microphone).get_output_rms();
+  - platform: template
+    id: microphone_output_peak
+    name: Mikrofon Peak
+    entity_category: diagnostic
+    update_interval: 5s
+    accuracy_decimals: 0
+    lambda: return id(onju_microphone).get_output_peak();
+  - platform: template
+    id: microphone_clipping
+    name: Mikrofon Clipping
+    entity_category: diagnostic
+    update_interval: 5s
+    unit_of_measurement: "%"
+    accuracy_decimals: 2
+    lambda: return id(onju_microphone).get_clipping_percent();

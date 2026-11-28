@@ -125,7 +125,7 @@ int main(){
  for(bool boot:{false,true})for(bool ns:{false,true}){
   stored.clear();stored[0x56414431]=boot;stored[0x4E534E32]=ns;
   {Rig r;VoiceActivityDetectionSwitch vs;NoiseSuppressionSwitch nswitch;vs.set_parent(&r.w);nswitch.set_parent(&r.w);target_id=0;
-   r.w.loop();assert(vs.has_state&&vs.state==boot&&!r.w.is_vad_restart_required()&&r.w.is_vad_boot_loaded()==boot);
+   r.w.loop();assert(vs.has_state&&vs.state==boot&&!r.w.is_vad_restart_required()&&!r.w.is_vad_load_confirmed());
    int ve=vad_enables,vd=vad_disables;r.w.start();for(int i=0;i<30;i++)r.pump();
    assert(created_vad.back()==boot&&r.w.vad_applied_==int(boot)&&vad_enables==ve+int(boot)&&vad_disables==vd&&nswitch.state==ns);
    int c=creates,starts=r.mic.starts,writes=saves;
@@ -150,12 +150,14 @@ int main(){
    // Leave the opposite desired state persisted; no reboot was performed in this Rig.
   }
   // A new Rig represents a real device boot and now adopts the saved wish.
-  {Rig r;assert(r.w.vad_requested_==!boot&&r.w.is_vad_boot_loaded()==!boot&&!r.w.is_vad_restart_required());target_id=0;r.w.start();for(int i=0;i<30;i++)r.pump();assert(created_vad.back()==!boot&&r.w.vad_applied_==int(!boot)&&r.w.ns_requested_==ns);}
+  {Rig r;assert(r.w.vad_requested_==!boot&&!r.w.is_vad_load_confirmed());target_id=0;r.w.start();for(int i=0;i<30;i++)r.pump();assert(created_vad.back()==!boot&&r.w.is_vad_boot_loaded()==!boot&&r.w.is_vad_load_confirmed()&&!r.w.is_vad_restart_required()&&r.w.vad_applied_==int(!boot)&&r.w.ns_requested_==ns);}
  }
  stored.clear();{Rig r;assert(!r.w.vad_requested_&&!r.w.is_vad_boot_loaded()&&r.w.ns_requested_);}
  stored[0x56414431]=7;{Rig r;assert(!r.w.vad_requested_&&!r.w.is_vad_boot_loaded());}
  // A real native VAD enable error with boot-loaded ON remains fail-closed.
- stored[0x56414431]=1;{Rig r;vad_enable_result=-1;r.w.start();r.finish();assert(r.w.failed_&&r.mic.starts==0);vad_enable_result=1;}
+ stored[0x56414431]=1;{Rig r;vad_enable_result=-1;r.w.start();r.finish();assert(r.w.failed_&&r.mic.starts==0&&!r.w.is_vad_load_confirmed()&&!r.w.is_vad_boot_loaded());vad_enable_result=1;}
+ for(bool loaded:{false,true})for(bool desired:{false,true}){Rig r;r.w.vad_loaded_=loaded;r.w.vad_load_confirmed_=true;r.w.vad_requested_=desired;assert(r.w.is_vad_restart_required()==(desired!=loaded));}
+ {Rig r;fail_create=true;r.w.start();r.finish();assert(!r.w.is_vad_load_confirmed()&&!r.w.is_vad_boot_loaded());fail_create=false;}
  stored.clear();
 
  // Fixed last-failure storage must survive history exhaustion and subsequent attempts.
@@ -217,7 +219,7 @@ int main(){
  stored.clear();stored[0x574E4131]=1;{Rig r;assert(r.w.word_enabled(0));}
  stored.clear();stored[0x574E4133]=5;{Rig r;assert(r.w.word_enabled(0)&&!r.w.word_enabled(1));}
  stored.clear();{Rig r;assert(r.w.word_enabled(0)&&r.w.word_enabled(1));}
- assert(loads==frees&&creates-destroys==1&&adds==0); // Exactly one deliberately failed create.
+ assert(loads==frees&&creates-destroys==2&&adds==0); // Two deliberately failed creates, including loaded-state test.
  std::cout<<"PASS: feed-before-fetch regression (delayed mic, no PCM, zero/failed feed, cancellation, restart, transient no-data, fatal/null fetch); actual AFE consumer lifecycle; two configured models, IDs 1/2, no dynamic registration, invalid/removed IDs rejected, PCM/feed/fetch, persistent mask migration, Mute/OFF, cancellation, low-memory failure, cleanup and OTA guard. Vendor AFE/DSP and FreeRTOS mocked; no target-runtime claim.\n";
 }
 '''

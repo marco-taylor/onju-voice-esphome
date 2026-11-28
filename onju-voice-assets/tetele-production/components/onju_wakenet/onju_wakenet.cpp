@@ -65,7 +65,7 @@ void WakeNet::diag_failure(const char *error,intptr_t native){
 }
 void WakeNet::diag(const char *event,intptr_t native,bool heap){
   auto &d=start_diag_;d.ms=millis();d.ready=ready_.load();d.worker=int(state_);d.listening_desired=is_enabled();
-  d.ns_desired=ns_requested_.load();d.ns_active=ns_applied_.load();d.vad_desired=vad_requested_.load();d.vad_loaded=vad_boot_loaded_;
+  d.ns_desired=ns_requested_.load();d.ns_active=ns_applied_.load();d.vad_desired=vad_requested_.load();d.vad_loaded=vad_load_confirmed_.load()?int(vad_loaded_.load()):-1;
   if(heap){d.free=heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);d.min=heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);d.largest=heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);d.psram=heap_caps_get_free_size(MALLOC_CAP_SPIRAM);}
   d.mic_running=source_&&source_->is_running();d.cancelled=cancelled_.load();d.stop_requested=stop_requested_.load();
   if(!strcmp(event,"AFE_START_14_FEED_TASK_CREATE_BEGIN"))d.feed_state=1;
@@ -115,7 +115,7 @@ void WakeNet::setup(){
   if(vad_preference_.load(&vad)&&vad<=1)vad_requested_=vad;
   vad_boot_loaded_=vad_requested_.load();
   vad_ack_pending_=true;
-  ESP_LOGI(TAG,"VAD boot-loaded=%s desired=%s; changes require device restart",YESNO(vad_boot_loaded_),YESNO(vad_requested_.load()));
+  ESP_LOGI(TAG,"VAD boot-plan=%s desired=%s; loaded state awaits successful create",YESNO(vad_boot_loaded_),YESNO(vad_requested_.load()));
   ns_preference_=global_preferences->make_preference<uint8_t>(0x4E534E32,true);
   uint8_t ns=1;
   if(ns_preference_.load(&ns)&&ns<=1)ns_requested_=ns;
@@ -368,6 +368,8 @@ void WakeNet::worker(void*arg){
   // 6x the identified 4096-B feed stack; full recovery still needs hardware validation.
   if(heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<98304||heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<24576||heap_caps_get_free_size(MALLOC_CAP_SPIRAM)<2097152){self->diag("AFE_ERR_MEMORY_POST",0,true);goto cleanup;}
   self->diag("AFE_START_13_AFE_BUFFERS_CREATED",0,true);
+  self->vad_loaded_=cfg->vad_init;
+  self->vad_load_confirmed_=true;
   self->afe_iface_=iface;self->afe_data_=data;self->afe_alive_=true;
   self->diag("AFE_START_14_FEED_TASK_CREATE_BEGIN");
   if(!self->feed_task_.create(feeder,"wn_afe_feed",4096,self,3,false,0)){self->diag("AFE_ERR_FEED_TASK",0,true);goto cleanup;}
@@ -550,7 +552,7 @@ void WakeNet::dump_config(){
   ESP_LOGI(TAG,"DROP_RING sampled_max_fill=%u sampled_min_free=%u capacity=16384",unsigned(drop_diag_.ring_max.load()),unsigned(drop_diag_.ring_min_free.load()));
   ESP_LOGI(TAG,"DROP_STACK feed_hwm=%u worker_hwm=%u snapshot_caller_hwm=%u units=bytes state_bytes=%u",unsigned(drop_diag_.feed_hwm.load()),unsigned(drop_diag_.worker_hwm.load()),unsigned(uxTaskGetStackHighWaterMark(nullptr)),unsigned(sizeof(DropDiagnostics)));
   dump_diag();
-  ESP_LOGCONFIG(TAG,"VAD desired=%s boot_loaded=%s active=%d restart_required=%s state=%d transitions=%u; changes apply after device restart",YESNO(vad_requested_.load()),YESNO(vad_boot_loaded_),vad_applied_.load(),YESNO(is_vad_restart_required()),vad_state_.load(),unsigned(vad_transitions_.load()));
+  ESP_LOGCONFIG(TAG,"VAD desired=%s load_confirmed=%s boot_loaded=%s active=%d restart_required=%s state=%d transitions=%u; changes apply after device restart",YESNO(vad_requested_.load()),YESNO(is_vad_load_confirmed()),YESNO(is_vad_boot_loaded()),vad_applied_.load(),YESNO(is_vad_restart_required()),vad_state_.load(),unsigned(vad_transitions_.load()));
   ESP_LOGCONFIG(TAG,"NS requested=%s confirmed=%d; runtime bypass retains allocations",YESNO(ns_requested_.load()),ns_applied_.load());
   ESP_LOGCONFIG(TAG,"AFE WakeNet10 Alexa + Hallo ESP + NSNet2; blob=%u mask=%u listening=%s PCM=%u feed=%u fetch=%u detect=%u drops=%u fetch_wait_max_us=%u",unsigned(blob_size_),unsigned(active_mask_.load()),YESNO(is_detecting_wake_word()),unsigned(audio_bytes_.load()),unsigned(feeds_.load()),unsigned(inferences_.load()),unsigned(detections_.load()),unsigned(drops_.load()),unsigned(inference_max_us_.load()));
 }

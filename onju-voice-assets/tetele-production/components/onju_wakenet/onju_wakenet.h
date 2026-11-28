@@ -12,6 +12,7 @@
 #include "esp_heap_caps.h"
 #include <atomic>
 #include "early_flow.h"
+#include "sensitivity.h"
 #include <functional>
 namespace esphome::onju_wakenet {
 class WakeNet final : public Component, public ota::OTAGlobalStateListener {
@@ -62,6 +63,8 @@ class WakeNet final : public Component, public ota::OTAGlobalStateListener {
   bool is_ha_available()const{return ha_session_.load()&1U;}
   bool is_handover_current()const{const uint32_t s=ha_session_.load();return (s&3U)==3U && (s&~3U)==handover_session_;}
   bool is_local_listening_healthy();
+  void set_sensitivity(int value){sensitivity_requested_=value;}
+  int get_sensitivity()const{return sensitivity_requested_.load();}
   void start();void stop();
   bool is_running()const{return state_!=STOPPED;}
   bool is_detecting_wake_word()const{return state_==LISTENING && accepting_.load();}
@@ -105,6 +108,7 @@ class WakeNet final : public Component, public ota::OTAGlobalStateListener {
     std::atomic<uint32_t> ring_first{UINT32_MAX},ring_last{UINT32_MAX},ring_min{1000},ring_max{0},ring_samples{0};
     std::atomic<uint32_t> feed_live{0},fetch_live{0},feed_peak{0},fetch_peak{0},mismatch{0};
   } flow_diag_;
+  std::atomic<int> sensitivity_requested_{50},sensitivity_applied_{-1};
   EarlyFlow early_flow_;
   void early_dump();
   void flow_reset();

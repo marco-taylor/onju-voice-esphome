@@ -18,6 +18,10 @@ async def to_code(config):
  if not blob.is_file() or not (sr/'CMakeLists.txt').is_file():raise cv.Invalid('Run tools/bootstrap_wakenet.py first')
  meta=json.loads((sdk/'wakenet-model.json').read_text());data=blob.read_bytes()
  if meta['esp_sr_commit']!='bb552f1a559396a17681299cb3e199a0f1a4520a' or hashlib.sha256(data).hexdigest()!=meta['blob_sha256']:raise cv.Invalid('Pinned WakeNet blob integrity failure')
+ # Sensitivity mapping is intentionally tied to these exact DET_MODE_90 defaults.
+ for model,expected in [('wn10_alexa',b'alexa_3_0.6_0.609'),('wn10_de_halloesp',b'halloespde_3_0.5909_0.6058')]:
+  info=next(f for f in meta['files'] if f['model']==model and f['name']=='_MODEL_INFO_')
+  if expected not in data[info['offset']:info['offset']+info['size']]:raise cv.Invalid('WakeNet sensitivity default/model mismatch')
  esp32.add_idf_component(name='esp-sr',path=str(sr))
  # Exact resolved versions from the first native dependency graph.
  for name,version in [('espressif/esp-dl','3.3.13'),('espressif/dl_fft','0.8.0'),('espressif/cjson','1.7.19~2'),('espressif/esp_new_jpeg','1.0.2')]:

@@ -451,6 +451,11 @@ voice_assistant:
         reason: "va_error"
 
 number:
+  - platform: onju_wakenet
+    id: wakeword_sensitivity
+    name: "Wakeword Sensitivity"
+    wakenet_id: wakenet
+
   - platform: template
     id: assist_start_delay_setting
     name: "Assist-Startverzögerung"

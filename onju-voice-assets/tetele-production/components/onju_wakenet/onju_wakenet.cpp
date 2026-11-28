@@ -299,6 +299,7 @@ void WakeNet::worker(void*arg){
   srmodel_list_t*models=nullptr;afe_config_t*cfg=nullptr;
   const esp_afe_sr_iface_t*iface=nullptr;esp_afe_sr_data_t*data=nullptr;bool feeder_created=false;
   bool wait_for_feed=true,fetch_enabled=false,no_data_reported=false;
+  int sensitivity_applied=50;
   self->diag("AFE_START_00_ENTRY",0,true);
   self->diag("AFE_START_01_MODEL_BLOB_FOUND",reinterpret_cast<intptr_t>(self->blob_));
   memory("AFE init begin");
@@ -340,6 +341,11 @@ void WakeNet::worker(void*arg){
   // Verify both native slots exist; a partially initialized AFE must not claim readiness.
   // Fresh-model defaults are retained, not replaced with application cutoffs.
   if(self->diag_result("AFE_NATIVE_SLOT_1",iface->reset_wakenet_threshold(data,1))!=1 || self->diag_result("AFE_NATIVE_SLOT_2",iface->reset_wakenet_threshold(data,2))!=1){self->diag("AFE_ERR_MODEL_SLOTS",0,true);goto cleanup;}
+  // The existing slot reset above preserves the default path exactly.
+  sensitivity_applied=self->sensitivity_requested_.load();
+  if(sensitivity_applied!=50 && !apply_sensitivity(iface,data,sensitivity_applied)){self->diag("AFE_ERR_SENSITIVITY",0,true);goto cleanup;}
+  self->sensitivity_applied_=sensitivity_applied;
+  ESP_LOGI(TAG,"WN_THRESHOLD applied=%d slots=1,2 mode=DET_MODE_90 native_default=%s thresholds=%.4f/%.4f",sensitivity_applied,YESNO(sensitivity_applied==50),sensitivity_threshold(sensitivity_applied,1),sensitivity_threshold(sensitivity_applied,2));
   {
     const bool wanted=self->ns_requested_.load();
     const int result=wanted?iface->enable_ns(data):iface->disable_ns(data);
@@ -389,6 +395,18 @@ void WakeNet::worker(void*arg){
     }
     xSemaphoreTake(self->feed_signal_,0); // Discard stale feed notification before this read.
     if(data!=self->afe_data_||flow_generation!=self->flow_diag_.generation.load())self->flow_diag_.mismatch++;
+    // Sole owner of WakeNet detection/control: no API-thread AFE pointers,
+    // no concurrent WakeNet detect, no additional task or lifecycle transition.
+    const int sensitivity_wanted=self->sensitivity_requested_.load();
+    if(sensitivity_wanted!=sensitivity_applied){
+      if(apply_sensitivity(iface,data,sensitivity_wanted)){
+        sensitivity_applied=sensitivity_wanted;self->sensitivity_applied_=sensitivity_applied;
+        ESP_LOGI(TAG,"WN_THRESHOLD runtime applied=%d gen=%u slots=1,2 native_default=%s thresholds=%.4f/%.4f",sensitivity_applied,unsigned(flow_generation),YESNO(sensitivity_applied==50),sensitivity_threshold(sensitivity_applied,1),sensitivity_threshold(sensitivity_applied,2));
+      }else{
+        apply_sensitivity(iface,data,sensitivity_applied);
+        self->diag("AFE_ERR_SENSITIVITY",sensitivity_wanted);self->failed_=true;break;
+      }
+    }
     self->flow_diag_.fetch_calls++;
     const int64_t begin=esp_timer_get_time();
     if(self->early_flow_.active.load(std::memory_order_relaxed)||!self->early_flow_.begin.load())self->early_flow_.fetch_enter(uint32_t(begin));
@@ -553,6 +571,7 @@ void WakeNet::dump_config(){
   ESP_LOGI(TAG,"DROP_STACK feed_hwm=%u worker_hwm=%u snapshot_caller_hwm=%u units=bytes state_bytes=%u",unsigned(drop_diag_.feed_hwm.load()),unsigned(drop_diag_.worker_hwm.load()),unsigned(uxTaskGetStackHighWaterMark(nullptr)),unsigned(sizeof(DropDiagnostics)));
   dump_diag();
   ESP_LOGCONFIG(TAG,"VAD desired=%s load_confirmed=%s boot_loaded=%s active=%d restart_required=%s state=%d transitions=%u; changes apply after device restart",YESNO(vad_requested_.load()),YESNO(is_vad_load_confirmed()),YESNO(is_vad_boot_loaded()),vad_applied_.load(),YESNO(is_vad_restart_required()),vad_state_.load(),unsigned(vad_transitions_.load()));
+  ESP_LOGCONFIG(TAG,"WN sensitivity requested=%d applied=%d; 50=native model defaults",sensitivity_requested_.load(),sensitivity_applied_.load());
   ESP_LOGCONFIG(TAG,"NS requested=%s confirmed=%d; runtime bypass retains allocations",YESNO(ns_requested_.load()),ns_applied_.load());
   ESP_LOGCONFIG(TAG,"AFE WakeNet10 Alexa + Hallo ESP + NSNet2; blob=%u mask=%u listening=%s PCM=%u feed=%u fetch=%u detect=%u drops=%u fetch_wait_max_us=%u",unsigned(blob_size_),unsigned(active_mask_.load()),YESNO(is_detecting_wake_word()),unsigned(audio_bytes_.load()),unsigned(feeds_.load()),unsigned(inferences_.load()),unsigned(detections_.load()),unsigned(drops_.load()),unsigned(inference_max_us_.load()));
 }

@@ -194,7 +194,7 @@ void WakeNet::start(){
   early_flow_.reset(start_diag_.generation.load());
   xSemaphoreTake(feed_signal_,0);first_feed_done_=false;
   stop_requested_=false;cancelled_=false;ready_=false;diag("READY_FALSE_NEW_START");done_=false;detected_id_=0;failed_=false;feed_done_=false;ring_->reset();state_=STARTING;diag("STATE_RESET");
-  if(!task_.create(worker,"wn_afe_fetch",8192,this,3,false)){diag("AFE_ERR_WORKER_TASK",0,true);state_=STOPPED;status_momentary_error("task_alloc",1000);}else diag("AFE_WORKER_TASK_CREATED",reinterpret_cast<intptr_t>(task_.get_handle()));
+  if(!task_.create(worker,"wn_afe_fetch",8192,this,3,false,1)){diag("AFE_ERR_WORKER_TASK",0,true);state_=STOPPED;status_momentary_error("task_alloc",1000);}else diag("AFE_WORKER_TASK_CREATED",reinterpret_cast<intptr_t>(task_.get_handle()));
 }
 void WakeNet::stop(){cancelled_=true;accepting_=false;stop_requested_=true;if(feed_signal_)xSemaphoreGive(feed_signal_);if(state_!=STOPPED)state_=STOPPING;}
 void WakeNet::loop(){
@@ -370,7 +370,7 @@ void WakeNet::worker(void*arg){
   self->diag("AFE_START_13_AFE_BUFFERS_CREATED",0,true);
   self->afe_iface_=iface;self->afe_data_=data;self->afe_alive_=true;
   self->diag("AFE_START_14_FEED_TASK_CREATE_BEGIN");
-  if(!self->feed_task_.create(feeder,"wn_afe_feed",4096,self,3,false)){self->diag("AFE_ERR_FEED_TASK",0,true);goto cleanup;}
+  if(!self->feed_task_.create(feeder,"wn_afe_feed",4096,self,3,false,0)){self->diag("AFE_ERR_FEED_TASK",0,true);goto cleanup;}
   self->diag("AFE_START_15_FEED_TASK_CREATED",reinterpret_cast<intptr_t>(self->feed_task_.get_handle()),true);
   feeder_created=true;self->ready_=true;self->diag("AFE_START_16_READY_SET_TRUE",0,true);
   while(!self->stop_requested_.load()){

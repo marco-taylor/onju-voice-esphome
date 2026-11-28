@@ -2,7 +2,7 @@
 #include "esphome/core/component.h"
 #include "esphome/core/automation.h"
 #include "esphome/core/preferences.h"
-#include "esphome/core/static_task.h"
+#include "esphome/components/onju_wakenet/pinned_task.h"
 #include "esphome/components/ota/ota_backend.h"
 #include "esphome/components/microphone/microphone_source.h"
 #include "esphome/components/ring_buffer/ring_buffer.h"
@@ -118,7 +118,7 @@ class WakeNet final : public Component, public ota::OTAGlobalStateListener {
   const uint8_t *blob_{nullptr};size_t blob_size_{0};
   microphone::MicrophoneSource *source_{nullptr};
   std::function<bool()> can_listen_;std::function<void()> on_enabled_;
-  std::shared_ptr<ring_buffer::RingBuffer> ring_;StaticTask task_,feed_task_;
+  std::shared_ptr<ring_buffer::RingBuffer> ring_;PinnedTask task_,feed_task_;
   ESPPreferenceObject preference_;std::atomic<uint8_t> active_mask_{1};
   ESPPreferenceObject vad_preference_;
   switch_::Switch *vad_switch_{nullptr};

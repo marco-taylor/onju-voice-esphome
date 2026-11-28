@@ -102,6 +102,12 @@ extern "C" inline const esp_afe_sr_iface_t*esp_afe_handle_from_config(afe_config
 (inc/'common.h').write_text(common)
 for p in ["esphome/components/switch/switch.h","esphome/components/ota/ota_backend.h","esphome/core/component.h","esphome/core/automation.h","esphome/core/preferences.h","esphome/core/static_task.h","esphome/core/log.h","esphome/core/hal.h","esphome/components/microphone/microphone_source.h","esphome/components/ring_buffer/ring_buffer.h","freertos/FreeRTOS.h","freertos/semphr.h","esp_err.h","esp_heap_caps.h","esp_timer.h","esp_system.h","esp_afe_sr_models.h","model_path.h"]:
  q=inc/p;q.parent.mkdir(parents=True,exist_ok=True);q.write_text('#pragma once\n#include "common.h"\n')
+pinned=inc/'esphome/components/onju_wakenet/pinned_task.h'
+pinned.parent.mkdir(parents=True,exist_ok=True)
+pinned.write_text('''#pragma once
+#include "common.h"
+namespace esphome::onju_wakenet { class PinnedTask:public StaticTask {public:bool create(void(*f)(void*),const char*n,int stack,void*p,int prio,bool psram,int core){assert(prio==3&&!psram);assert((!strcmp(n,"wn_afe_fetch")&&core==1&&stack==8192)||(!strcmp(n,"wn_afe_feed")&&core==0&&stack==4096));return StaticTask::create(f,n,stack,p,prio,psram);}};}
+''')
 code=r'''
 
 #include "common.h"

@@ -30,7 +30,7 @@ int main(){
  n.control(3);assert(n.state==3&&mic.applied==3&&stored==3&&writes==1);
  n.control(4);assert(n.state==4&&mic.applied==4&&stored==4&&writes==2);
  mic.agc=true;assert(!n.is_editable());auto calls=mic.calls,oldwrites=writes;
- for(float v:{0.0f,1.0f,2.0f,3.0f,4.0f,5.0f,NAN,INFINITY,-1.0f,2.5f}){n.control(v);assert(n.state==4&&n.manual_value_==4&&stored==4&&writes==oldwrites&&mic.calls==calls&&mic.applied==4&&mic.agc);}
+ for(float v:{0.0f,1.0f,2.0f,3.0f,4.0f,5.0f,8.0f,NAN,INFINITY,-1.0f,2.5f}){n.control(v);n.request_manual_gain(v);assert(n.state==4&&n.manual_value_==4&&stored==4&&writes==oldwrites&&mic.calls==calls&&mic.applied==4&&mic.agc);}
  // Restoring while Auto Gain is already ON must restore the manual cache,
  // without switching off native AGC or writing a new preference.
  ManualGainNumber restored;restored.set_microphone(&mic);restored.setup();assert(restored.state==4&&stored==4&&mic.agc&&writes==oldwrites);

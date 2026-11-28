@@ -97,6 +97,11 @@ network:
 api:
   reboot_timeout: 0s
   actions:
+    - action: set_manual_microphone_gain
+      variables:
+        gain: float
+      then:
+        - lambda: id(microphone_gain_setting).request_manual_gain(gain);
     - action: update_memory_begin
       then:
         - lambda: id(onju_memory_metrics).begin("manifest-check");
@@ -462,7 +467,14 @@ number:
   - platform: onju_gain
     id: microphone_gain_setting
     name: "Mikrofon-Gain"
+    # Preserve the existing float preference/name while replacing direct HA control.
+    internal: true
     microphone_id: onju_microphone
+    on_value:
+      then:
+        - sensor.template.publish:
+            id: manual_microphone_gain_saved
+            state: !lambda return x;
 
   - platform: template
     name: "Touch threshold percentage"
@@ -1040,6 +1052,13 @@ onju_update_metrics:
   id: onju_memory_metrics
 
 sensor:
+  - platform: template
+    id: manual_microphone_gain_saved
+    name: Manueller Gain gespeichert
+    icon: mdi:microphone-settings
+    entity_category: diagnostic
+    accuracy_decimals: 0
+    update_interval: never
   - platform: template
     id: microphone_input_rms
     name: Mikrofon RMS vor Auto Gain

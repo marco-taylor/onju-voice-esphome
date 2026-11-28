@@ -10,6 +10,8 @@ class ManualGainNumber final : public number::Number, public Component {
   void set_microphone(esp_adf::ADFMicrophone *microphone) { microphone_ = microphone; }
   void setup() override;
   float get_setup_priority() const override { return setup_priority::HARDWARE; }
+  // The HA proxy action uses exactly the same pre-persistence guard as NumberCall.
+  void request_manual_gain(float value) { this->control(value); }
   bool is_editable() const { return microphone_ && !microphone_->is_auto_gain_active(); }
  protected:
   void control(float value) override;

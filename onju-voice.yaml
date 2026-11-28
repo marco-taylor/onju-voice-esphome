@@ -27,6 +27,10 @@ esphome:
     board_build.arduino.memory_type: qio_opi
   on_boot:
     then:
+      # Per-boot identity lets HA distinguish a real Onju reboot from API reconnect.
+      - text_sensor.template.publish:
+          id: onju_boot_token
+          state: !lambda return str_sprintf("%08x%08x", random_uint32(), random_uint32());
       - light.turn_on:
           id: top_led
           effect: slow_pulse
@@ -512,6 +516,20 @@ esp32_touch:
 
   denoise_grade: BIT8
   denoise_cap_level: L0
+
+button:
+  - platform: restart
+    id: onju_restart
+    name: "Jetzt neu starten"
+    entity_category: config
+
+text_sensor:
+  - platform: template
+    id: onju_boot_token
+    name: "Neustart-Kennung"
+    entity_category: diagnostic
+    icon: mdi:identifier
+    update_interval: never
 
 binary_sensor:
   - platform: template

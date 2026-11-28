@@ -1,0 +1,9 @@
+{
+  "flash": 2380,
+  "static_ram": 128,
+  "data": 0,
+  "bss": 128,
+  "iram": 0,
+  "new_tasks": 0,
+  "new_audio_buffers": 0
+}

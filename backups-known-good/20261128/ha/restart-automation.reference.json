@@ -1,0 +1,117 @@
+{
+  "id": "onju_voice_kueche_restart_notice_v1",
+  "alias": "Onju Voice Küche – Neustarthinweis",
+  "description": "Nur Hinweis; führt niemals einen Neustart aus. Löschen erst nach neuer Geräte-Boot-Kennung und bestätigtem VAD-Ladezustand.",
+  "mode": "queued",
+  "max": 20,
+  "triggers": [
+    {
+      "trigger": "state",
+      "entity_id": [
+        "binary_sensor.kuche_onju_voice_kuche_vad_neustart_erforderlich",
+        "sensor.kuche_onju_voice_kuche_neustart_kennung"
+      ]
+    },
+    {
+      "trigger": "homeassistant",
+      "event": "start"
+    }
+  ],
+  "conditions": [],
+  "variables": {
+    "boot": "{{ states('sensor.kuche_onju_voice_kuche_neustart_kennung') }}",
+    "seen": "{{ states('input_text.onju_voice_kuche_letzte_boot_kennung') }}",
+    "boot_valid": "{{ boot | regex_match('^[0-9a-f]{16}$') }}",
+    "seen_valid": "{{ seen | regex_match('^[0-9a-f]{16}$') }}"
+  },
+  "actions": [
+    {
+      "choose": [
+        {
+          "conditions": [
+            {
+              "condition": "template",
+              "value_template": "{{ boot_valid and (is_state('input_boolean.onju_voice_kuche_neustart_ausstehend', 'off') or not seen_valid) }}"
+            }
+          ],
+          "sequence": [
+            {
+              "action": "input_text.set_value",
+              "data": {
+                "entity_id": "input_text.onju_voice_kuche_letzte_boot_kennung",
+                "value": "{{ boot }}"
+              }
+            }
+          ]
+        },
+        {
+          "conditions": [
+            {
+              "condition": "template",
+              "value_template": "{{ is_state('input_boolean.onju_voice_kuche_neustart_ausstehend', 'on') and boot_valid and seen_valid and boot != seen and is_state('binary_sensor.kuche_onju_voice_kuche_vad_neustart_erforderlich', 'off') }}"
+            }
+          ],
+          "sequence": [
+            {
+              "action": "input_boolean.turn_off",
+              "data": {
+                "entity_id": "input_boolean.onju_voice_kuche_neustart_ausstehend"
+              }
+            },
+            {
+              "action": "input_text.set_value",
+              "data": {
+                "entity_id": "input_text.onju_voice_kuche_letzte_boot_kennung",
+                "value": "{{ boot }}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "if": [
+        {
+          "condition": "state",
+          "entity_id": "binary_sensor.kuche_onju_voice_kuche_vad_neustart_erforderlich",
+          "state": "on"
+        }
+      ],
+      "then": [
+        {
+          "action": "input_boolean.turn_on",
+          "data": {
+            "entity_id": "input_boolean.onju_voice_kuche_neustart_ausstehend"
+          }
+        }
+      ]
+    },
+    {
+      "if": [
+        {
+          "condition": "state",
+          "entity_id": "input_boolean.onju_voice_kuche_neustart_ausstehend",
+          "state": "on"
+        }
+      ],
+      "then": [
+        {
+          "action": "persistent_notification.create",
+          "data": {
+            "notification_id": "onju_voice_kueche_restart_required",
+            "title": "Onju Voice Küche – Neustart erforderlich",
+            "message": "Eine geänderte Einstellung wird erst nach einem Neustart wirksam.\n\nWeitere Änderungen können gesammelt werden. Es erfolgt **kein automatischer Neustart**.\n\n[Geräteseite öffnen](/config/devices/device/ONJU_DEVICE_ID) und dort unter **Konfiguration → Jetzt neu starten** den Neustart gezielt auslösen."
+          }
+        }
+      ],
+      "else": [
+        {
+          "action": "persistent_notification.dismiss",
+          "data": {
+            "notification_id": "onju_voice_kueche_restart_required"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "PASS": true,
+  "application_size": 3695664,
+  "sha256": "1d86bb235f49ecbb9d255edfe6a1287efbb4f3f6fdccc495331964eccd2ecdb7",
+  "flash": 3695555,
+  "static_ram": 173411,
+  "models": [
+    "wn10_alexa",
+    "wn10_de_halloesp",
+    "nsnet2",
+    "vadnet1_medium"
+  ],
+  "model_blob_sha256": "52539771267f3aba111ea193fa4bbd63bae9f2418e51a2a4b84e83ea4da77a37",
+  "generated_sources_match": true,
+  "partition_unchanged": true,
+  "single_esp_sr": true,
+  "mww_absent": true
+}

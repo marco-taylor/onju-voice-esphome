@@ -1,0 +1,27 @@
+{
+  "source_commit": "129a52c9654d44e952005368d38f9c7e12d3d858",
+  "application_sha256": "1d86bb235f49ecbb9d255edfe6a1287efbb4f3f6fdccc495331964eccd2ecdb7",
+  "factory_sha256": "5525315bc786bb92fc4f0b94e4d22e5605e704c973aa8328fb96c5e4edb2c238",
+  "esp_sr": "2.6.2",
+  "esp_sr_commit": "bb552f1a559396a17681299cb3e199a0f1a4520a",
+  "esphome": "2026.10.2",
+  "home_assistant": "2026.11.3",
+  "runtime_settings": {
+    "vad_desired": false,
+    "vad_loaded": false,
+    "ns": true,
+    "auto_gain": true,
+    "manual_gain": 4,
+    "wakeword_sensitivity": 80,
+    "feed_core": 0,
+    "fetch_core": 1,
+    "priorities": [
+      3,
+      3
+    ],
+    "wifi_lwip_psram": true
+  },
+  "not_release": true,
+  "no_production_manifest": true,
+  "device_flash_not_read_back": true
+}

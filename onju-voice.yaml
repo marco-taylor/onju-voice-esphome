@@ -11,7 +11,7 @@ external_components:
   - source:
       type: local
       path: onju-voice-assets/tetele-production/components
-    components: [adf_pipeline, i2s_audio, microphone, onju_wakenet, voice_assistant, esp32_touch, onju_timer, onju_startup, onju_http_compat, wifi, onju_identity, onju_update_metrics]
+    components: [adf_pipeline, i2s_audio, microphone, onju_gain, onju_wakenet, voice_assistant, esp32_touch, onju_timer, onju_startup, onju_http_compat, wifi, onju_identity, onju_update_metrics]
 
 esphome:
   name: "${name}"
@@ -459,21 +459,10 @@ number:
     restore_value: true
     initial_value: 1500
 
-  - platform: template
+  - platform: onju_gain
     id: microphone_gain_setting
     name: "Mikrofon-Gain"
-    icon: mdi:microphone-settings
-    entity_category: config
-    min_value: 0
-    max_value: 5
-    step: 1
-    optimistic: true
-    restore_value: true
-    initial_value: 3
-    on_value:
-      - lambda: |-
-          id(onju_microphone).set_gain_log2(static_cast<uint8_t>(x));
-          ESP_LOGI("onju.settings", "Microphone gain_log2=%u; existing post-DC gain", unsigned(x));
+    microphone_id: onju_microphone
 
   - platform: template
     name: "Touch threshold percentage"

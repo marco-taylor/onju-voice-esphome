@@ -48,9 +48,14 @@ for rel,n in [('onju_wakenet/onju_wakenet.cpp',1),('onju_startup/onju_startup.h'
 s=(d/'onju_native_selftest.cpp').read_text()
 assert 'saved_!=0 || attempted_ || task_.is_created()' in s
 assert s.index('global_preferences->sync()')<s.index('task_.create(')
-assert s.index('cycle("CONTROL")')<s.index('create("BEFORE_A_CREATE")')<s.index('create("BEFORE_B_CREATE")')
-a=s[s.index('if(ok)ok=create("BEFORE_A_CREATE")'):s.index('if(ok)ok=create("BEFORE_B_CREATE")')]
+assert s.index('cycle("CONTROL",true)')<s.index('names[]={"A1"')<s.index('create("BEFORE_B_CREATE"')
+a=s[s.index('if(ok){ok=cycle("CONTROL",true)'):s.index('if(ok)ok=create("BEFORE_B_CREATE"')]
 assert 'clean(' not in a and a.count('destroy();')==1
+assert a.index('destroy();')>a.index('memory("AFTER_TEST_A")')
+assert 'BEFORE_A_CREATE' not in s
+assert '0x574E5432' in s and '0x574E5431' not in s
+assert 'MemoryRow memory_rows_[12]' in (d/'onju_native_selftest.h').read_text()
+assert 'CycleRow cycle_rows_[11]' in (d/'onju_native_selftest.h').read_text()
 assert s.count('wn->clean(model)')==1 and 'if(i)' in s
 assert 'ESP.restart' not in s and 'esp_restart(' not in s and 'esp_afe_handle' not in s
 assert 'return setup_priority::HARDWARE' in (d/'onju_native_selftest.h').read_text()

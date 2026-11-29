@@ -69,8 +69,9 @@ with tempfile.TemporaryDirectory() as td:
   subprocess.run(['g++','-std=c++17',opt,'-Wall','-Wextra','-Werror','-I'+str(d),str(p/'test.cpp'),'-o',str(p/'test')],check=True)
   subprocess.run([str(p/'test')],check=True)
 s=(d/'onju_native_selftest.cpp').read_text()
-assert s.count('threshold_readback_matches(')==2
+assert s.count('threshold_readback_matches(')==3
 assert 'status!=1 || !threshold_readback_matches(requested,actual)' in s
 assert 'if(!threshold_readback_matches(0.5600f,actual))' in s
+assert 'valid=valid&&threshold_readback_matches(0.5600f,readback)' in s
 assert '0.00001f' not in s
 print(json.dumps({'PASS':True,'tolerance_ULP':0,'cases':cases,'host_optimizations':['O0','O2'],'native_runtime_test':'NOT RUN'},indent=2))

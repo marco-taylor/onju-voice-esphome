@@ -1,5 +1,6 @@
 #include "onju_native_selftest.h"
 #include "replay.h"
+#include "threshold_readback.h"
 #include "esphome/core/log.h"
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
@@ -69,8 +70,15 @@ void SelfTest::run(){
   model=wn->create("wn10_alexa",DET_MODE_95);
   memory("AFTER_CREATE");
   if(!model){ESP_LOGE(TAG,"ABORT native create NULL");return false;}
-  if(wn->get_samp_rate(model)!=16000 || wn->get_channel_num(model)!=1 || wn->get_samp_chunksize(model)!=512 || wn->get_word_num(model)!=1 || wn->set_det_threshold(model,0.5600f,1)!=1 || std::fabs(wn->get_det_threshold(model,1)-0.5600f)>0.00001f){ESP_LOGE(TAG,"ABORT native format/threshold mismatch");return false;}
-  ESP_LOGI(TAG,"PRIVATE model=wn10_alexa mode=DET_MODE_95 threshold=%.4f frame=512",wn->get_det_threshold(model,1));return true;
+  const int rate=wn->get_samp_rate(model),channels=wn->get_channel_num(model),chunk=wn->get_samp_chunksize(model),words=wn->get_word_num(model);
+  ESP_LOGI(TAG,"PRIVATE_FORMAT rate=%d channels=%d chunk=%d words=%d",rate,channels,chunk,words);
+  if(rate!=16000 || channels!=1 || chunk!=512 || words!=1){ESP_LOGE(TAG,"ABORT native format mismatch");return false;}
+  constexpr float requested=0.5600f;
+  const int status=wn->set_det_threshold(model,requested,1);
+  const float actual=wn->get_det_threshold(model,1),expected=expected_threshold_readback(requested);
+  ESP_LOGI(TAG,"THRESHOLD requested=%.8f expected=%.8f actual=%.8f expected_bits=%08x actual_bits=%08x set_status=%d",requested,expected,actual,unsigned(threshold_bits(expected)),unsigned(threshold_bits(actual)),status);
+  if(status!=1 || !threshold_readback_matches(requested,actual)){ESP_LOGE(TAG,"ABORT native threshold readback mismatch");return false;}
+  ESP_LOGI(TAG,"PRIVATE model=wn10_alexa mode=DET_MODE_95 requested=%.4f readback=%.8f frame=512",requested,actual);return true;
  };
  auto destroy=[&](){if(model){wn->destroy(model);model=nullptr;memory("AFTER_MODEL_DESTROY");}};
  auto cycle=[&](const char *name){
@@ -97,7 +105,7 @@ void SelfTest::run(){
  destroy();
  if(ok)ok=create("BEFORE_B_CREATE");
  if(ok){const char *names[]={"B1","B2","B3","B4","B5"};for(int i=0;i<5;i++){
-  if(i){auto t=esp_timer_get_time();wn->clean(model);auto us=esp_timer_get_time()-t;ESP_LOGI(TAG,"CLEAN before=%s completed=1 duration_us=%u threshold=%.4f return_type=void",names[i],unsigned(us),wn->get_det_threshold(model,1));if(std::fabs(wn->get_det_threshold(model,1)-0.56f)>0.00001f){ok=false;break;}}
+  if(i){auto t=esp_timer_get_time();wn->clean(model);auto us=esp_timer_get_time()-t;const float actual=wn->get_det_threshold(model,1);ESP_LOGI(TAG,"CLEAN before=%s completed=1 duration_us=%u readback=%.8f expected=%.8f return_type=void",names[i],unsigned(us),actual,expected_threshold_readback(0.5600f));if(!threshold_readback_matches(0.5600f,actual)){ok=false;break;}}
   Cycle result;TickType_t wake=xTaskGetTickCount();bool valid=replay(pcm,64320,buffer,[&](int16_t *s,size_t){int v=wn->detect(model,s);vTaskDelayUntil(&wake,pdMS_TO_TICKS(32));return v;},result);
   ESP_LOGI(TAG,"RESULT %s valid=%d detect=%d first_frame=%d stream_ms=%d sample_relative_ms=%d hits=%u last_state=%d",names[i],valid,result.hits>0,result.first,result.first<0?-1:(result.first+1)*32,result.first<0?-1:(result.first+1-32)*32,unsigned(result.hits),result.last);
   if(!valid){ok=false;ESP_LOGE(TAG,"ABORT B invalid native state");break;}

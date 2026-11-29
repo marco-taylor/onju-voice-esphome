@@ -97,6 +97,7 @@ void WakeNet::dump_diag(){
   for(uint32_t i=0;i<std::min<uint32_t>(diag_count_.load(),64);i++){const auto&e=diag_events_[i];if(e.published.load(std::memory_order_acquire))ESP_LOGCONFIG(TAG,"HISTORY %s t=%u native=%ld ready=%d heap=%u min=%u largest=%u psram=%u",e.event,unsigned(e.ms),long(e.native),e.ready,unsigned(e.free),unsigned(e.min),unsigned(e.largest),unsigned(e.psram));}
 }
 void WakeNet::setup(){
+  mode_boot_=restored_detection_mode(mode_requested_.load());
   diag("READY_INITIAL_FALSE");
   auto info=source_->get_audio_stream_info();
   if(!blob_ || (uintptr_t(blob_)&15) || blob_size_<512 || info.get_sample_rate()!=16000 || info.get_bits_per_sample()!=16 || info.get_channels()!=1){diag("AFE_ERR_SETUP_FORMAT",0,true);mark_failed();return;}
@@ -325,12 +326,12 @@ void WakeNet::worker(void*arg){
   // Existing ADF/DC/gain delivers one 16-kHz s16 microphone; no playback reference exists.
   cfg->aec_init=false;cfg->se_init=false;cfg->ns_init=true;cfg->afe_ns_mode=AFE_NS_MODE_NET;cfg->ns_model_name=models->model_name[2];cfg->vad_init=self->vad_boot_loaded_;cfg->vad_model_name=self->vad_boot_loaded_?models->model_name[3]:nullptr;cfg->agc_init=false;
   cfg->wakenet_init=true;cfg->wakenet_model_name=models->model_name[0];cfg->wakenet_model_name_2=models->model_name[1];
-  cfg->wakenet_mode=DET_MODE_90;cfg->memory_alloc_mode=AFE_MEMORY_ALLOC_MORE_PSRAM;
+  cfg->wakenet_mode=self->mode_boot_==0?DET_MODE_90:DET_MODE_95;cfg->memory_alloc_mode=AFE_MEMORY_ALLOC_MORE_PSRAM;
   cfg->afe_linear_gain=1.0f;cfg->fixed_first_channel=true;cfg->fixed_output_channel=true;cfg->output_playback_channel=false;
   cfg->afe_ringbuf_size=16;cfg->debug_init=false;
   cfg=afe_config_check(cfg);
   if(cfg){self->diag("AFE_CONFIG_FLAGS",(cfg->aec_init?1:0)|(cfg->se_init?2:0)|(cfg->ns_init?4:0)|(cfg->vad_init?8:0)|(cfg->agc_init?16:0)|(cfg->wakenet_init?32:0));self->diag("AFE_INPUT_RATE",cfg->pcm_config.sample_rate);self->diag("AFE_INPUT_COUNTS",(cfg->pcm_config.mic_num<<16)|(cfg->pcm_config.ref_num<<8)|cfg->pcm_config.total_ch_num);}
-  if(!cfg || cfg->aec_init||cfg->se_init||!cfg->ns_init||cfg->afe_ns_mode!=AFE_NS_MODE_NET||!cfg->ns_model_name||std::string(cfg->ns_model_name)!="nsnet2"||cfg->vad_init!=self->vad_boot_loaded_||(self->vad_boot_loaded_&&(!cfg->vad_model_name||std::string(cfg->vad_model_name)!="vadnet1_medium"))||cfg->agc_init||cfg->pcm_config.mic_num!=1||cfg->pcm_config.ref_num!=0||cfg->pcm_config.total_ch_num!=1||cfg->pcm_config.sample_rate!=16000){self->diag("AFE_ERR_INPUT_FORMAT",0,true);goto cleanup;}
+  if(!cfg || cfg->wakenet_mode!=(self->mode_boot_==0?DET_MODE_90:DET_MODE_95)||cfg->aec_init||cfg->se_init||!cfg->ns_init||cfg->afe_ns_mode!=AFE_NS_MODE_NET||!cfg->ns_model_name||std::string(cfg->ns_model_name)!="nsnet2"||cfg->vad_init!=self->vad_boot_loaded_||(self->vad_boot_loaded_&&(!cfg->vad_model_name||std::string(cfg->vad_model_name)!="vadnet1_medium"))||cfg->agc_init||cfg->pcm_config.mic_num!=1||cfg->pcm_config.ref_num!=0||cfg->pcm_config.total_ch_num!=1||cfg->pcm_config.sample_rate!=16000){self->diag("AFE_ERR_INPUT_FORMAT",0,true);goto cleanup;}
   self->diag("AFE_START_07_INPUT_FORMAT_VALID",cfg->pcm_config.total_ch_num);
   iface=esp_afe_handle_from_config(cfg);self->diag("AFE_INTERFACE_RETURN",reinterpret_cast<intptr_t>(iface));if(!iface){self->diag("AFE_ERR_AFE_INTERFACE",0,true);goto cleanup;}
   self->diag("AFE_START_09_AFE_CREATE_BEGIN",0,true);
@@ -343,9 +344,9 @@ void WakeNet::worker(void*arg){
   if(self->diag_result("AFE_NATIVE_SLOT_1",iface->reset_wakenet_threshold(data,1))!=1 || self->diag_result("AFE_NATIVE_SLOT_2",iface->reset_wakenet_threshold(data,2))!=1){self->diag("AFE_ERR_MODEL_SLOTS",0,true);goto cleanup;}
   // The existing slot reset above preserves the default path exactly.
   sensitivity_applied=self->sensitivity_requested_.load();
-  if(sensitivity_applied!=50 && !apply_sensitivity(iface,data,sensitivity_applied)){self->diag("AFE_ERR_SENSITIVITY",0,true);goto cleanup;}
+  if((sensitivity_applied!=50 || self->mode_boot_==1) && !apply_sensitivity(iface,data,sensitivity_applied,self->mode_boot_==0)){self->diag("AFE_ERR_SENSITIVITY",0,true);goto cleanup;}
   self->sensitivity_applied_=sensitivity_applied;
-  ESP_LOGI(TAG,"WN_THRESHOLD applied=%d slots=1,2 mode=DET_MODE_90 native_default=%s thresholds=%.4f/%.4f",sensitivity_applied,YESNO(sensitivity_applied==50),sensitivity_threshold(sensitivity_applied,1),sensitivity_threshold(sensitivity_applied,2));
+  ESP_LOGI(TAG,"WN_THRESHOLD applied=%d slots=1,2 mode=%d native_default=%s thresholds=%.4f/%.4f",sensitivity_applied,self->mode_boot_,YESNO(sensitivity_applied==50 && self->mode_boot_==0),sensitivity_threshold(sensitivity_applied,1),sensitivity_threshold(sensitivity_applied,2));
   {
     const bool wanted=self->ns_requested_.load();
     const int result=wanted?iface->enable_ns(data):iface->disable_ns(data);
@@ -376,6 +377,8 @@ void WakeNet::worker(void*arg){
   self->diag("AFE_START_13_AFE_BUFFERS_CREATED",0,true);
   self->vad_loaded_=cfg->vad_init;
   self->vad_load_confirmed_=true;
+  self->mode_loaded_=self->mode_boot_;
+  ESP_LOGI(TAG,"WN_MODE loaded=%d desired=%d; boot-latched for both slots",self->mode_boot_,self->mode_requested_.load());
   self->afe_iface_=iface;self->afe_data_=data;self->afe_alive_=true;
   self->diag("AFE_START_14_FEED_TASK_CREATE_BEGIN");
   if(!self->feed_task_.create(feeder,"wn_afe_feed",4096,self,3,false,0)){self->diag("AFE_ERR_FEED_TASK",0,true);goto cleanup;}
@@ -399,9 +402,9 @@ void WakeNet::worker(void*arg){
     // no concurrent WakeNet detect, no additional task or lifecycle transition.
     const int sensitivity_wanted=self->sensitivity_requested_.load();
     if(sensitivity_wanted!=sensitivity_applied){
-      if(apply_sensitivity(iface,data,sensitivity_wanted)){
+      if(apply_sensitivity(iface,data,sensitivity_wanted,self->mode_boot_==0)){
         sensitivity_applied=sensitivity_wanted;self->sensitivity_applied_=sensitivity_applied;
-        ESP_LOGI(TAG,"WN_THRESHOLD runtime applied=%d gen=%u slots=1,2 native_default=%s thresholds=%.4f/%.4f",sensitivity_applied,unsigned(flow_generation),YESNO(sensitivity_applied==50),sensitivity_threshold(sensitivity_applied,1),sensitivity_threshold(sensitivity_applied,2));
+        ESP_LOGI(TAG,"WN_THRESHOLD runtime applied=%d gen=%u slots=1,2 native_default=%s thresholds=%.4f/%.4f",sensitivity_applied,unsigned(flow_generation),YESNO(sensitivity_applied==50 && self->mode_boot_==0),sensitivity_threshold(sensitivity_applied,1),sensitivity_threshold(sensitivity_applied,2));
       }else{
         apply_sensitivity(iface,data,sensitivity_applied);
         self->diag("AFE_ERR_SENSITIVITY",sensitivity_wanted);self->failed_=true;break;
@@ -571,6 +574,7 @@ void WakeNet::dump_config(){
   ESP_LOGI(TAG,"DROP_STACK feed_hwm=%u worker_hwm=%u snapshot_caller_hwm=%u units=bytes state_bytes=%u",unsigned(drop_diag_.feed_hwm.load()),unsigned(drop_diag_.worker_hwm.load()),unsigned(uxTaskGetStackHighWaterMark(nullptr)),unsigned(sizeof(DropDiagnostics)));
   dump_diag();
   ESP_LOGCONFIG(TAG,"VAD desired=%s load_confirmed=%s boot_loaded=%s active=%d restart_required=%s state=%d transitions=%u; changes apply after device restart",YESNO(vad_requested_.load()),YESNO(is_vad_load_confirmed()),YESNO(is_vad_boot_loaded()),vad_applied_.load(),YESNO(is_vad_restart_required()),vad_state_.load(),unsigned(vad_transitions_.load()));
+  ESP_LOGCONFIG(TAG,"WN mode desired=%d loaded=%d restart_required=%s",mode_requested_.load(),mode_loaded_.load(),YESNO(is_detection_mode_restart_required()));
   ESP_LOGCONFIG(TAG,"WN sensitivity requested=%d applied=%d; 50=native model defaults",sensitivity_requested_.load(),sensitivity_applied_.load());
   ESP_LOGCONFIG(TAG,"NS requested=%s confirmed=%d; runtime bypass retains allocations",YESNO(ns_requested_.load()),ns_applied_.load());
   ESP_LOGCONFIG(TAG,"AFE WakeNet10 Alexa + Hallo ESP + NSNet2; blob=%u mask=%u listening=%s PCM=%u feed=%u fetch=%u detect=%u drops=%u fetch_wait_max_us=%u",unsigned(blob_size_),unsigned(active_mask_.load()),YESNO(is_detecting_wake_word()),unsigned(audio_bytes_.load()),unsigned(feeds_.load()),unsigned(inferences_.load()),unsigned(detections_.load()),unsigned(drops_.load()),unsigned(inference_max_us_.load()));

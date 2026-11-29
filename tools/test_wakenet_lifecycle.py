@@ -80,7 +80,7 @@ namespace ring_buffer{class RingBuffer{std::mutex m;std::vector<uint8_t>d;size_t
 }
 struct srmodel_list_t{int num;char**model_name;};struct esp_afe_sr_data_t{bool vad_loaded=false;};
 struct afe_config_t{bool aec_init,se_init,ns_init,vad_init,agc_init,wakenet_init;char*ns_model_name;char*vad_model_name;int afe_ns_mode;char*wakenet_model_name;char*wakenet_model_name_2;int wakenet_mode,memory_alloc_mode;float afe_linear_gain;bool fixed_first_channel,fixed_output_channel,output_playback_channel;int afe_ringbuf_size;bool debug_init;struct{int mic_num,ref_num,total_ch_num,sample_rate;}pcm_config;};
-enum{AFE_NS_MODE_NET,AFE_TYPE_SR,AFE_MODE_LOW_COST,DET_MODE_90,AFE_MEMORY_ALLOC_MORE_PSRAM,WAKENET_DETECTED};
+enum{AFE_NS_MODE_NET,AFE_TYPE_SR,AFE_MODE_LOW_COST,DET_MODE_90,DET_MODE_95,AFE_MEMORY_ALLOC_MORE_PSRAM,WAKENET_DETECTED};
 struct afe_fetch_result_t{int ret_value,wakeup_state,wakenet_model_index,wake_word_index;int vad_state=0;float ringbuff_free_pct=1.0f;};
 struct esp_afe_sr_iface_t{esp_afe_sr_data_t*(*create_from_config)(afe_config_t*);int(*add_wakenet_model)(esp_afe_sr_data_t*,const char*);int(*get_feed_chunksize)(esp_afe_sr_data_t*);int(*get_feed_channel_num)(esp_afe_sr_data_t*);int(*get_fetch_channel_num)(esp_afe_sr_data_t*);int(*get_samp_rate)(esp_afe_sr_data_t*);int(*get_fetch_chunksize)(esp_afe_sr_data_t*);int(*feed)(esp_afe_sr_data_t*,int16_t*);afe_fetch_result_t*(*fetch_with_delay)(esp_afe_sr_data_t*,int);void(*destroy)(esp_afe_sr_data_t*);int(*reset_wakenet_threshold)(esp_afe_sr_data_t*,int);int(*enable_ns)(esp_afe_sr_data_t*);int(*disable_ns)(esp_afe_sr_data_t*);int(*enable_vad)(esp_afe_sr_data_t*);int(*disable_vad)(esp_afe_sr_data_t*);int(*set_wakenet_threshold)(esp_afe_sr_data_t*,int,float);};
 inline esp_afe_sr_data_t md;

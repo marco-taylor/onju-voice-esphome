@@ -34,7 +34,7 @@ stored=101;SensitivityNumber invalid;invalid.set_parent(&p2);invalid.setup();ass
 ''')
  subprocess.run(['g++','-std=c++17','-Wall','-Wextra','-I'+str(d),str(d/'test.cpp'),'-o',str(d/'test')],check=True);subprocess.run([str(d/'test')],check=True)
 source=(src/'onju_wakenet.cpp').read_text();worker=source[source.index('void WakeNet::worker'):]
-assert worker.index('apply_sensitivity(iface,data,sensitivity_wanted)')<worker.index('auto*result=iface->fetch_with_delay')
+assert worker.index('apply_sensitivity(iface,data,sensitivity_wanted,self->mode_boot_==0)')<worker.index('auto*result=iface->fetch_with_delay')
 assert 'set_wakenet_threshold' not in source[:source.index('void WakeNet::worker')]
 assert 'entity_category=ENTITY_CATEGORY_CONFIG' in (src/'number.py').read_text()
 meta=json.loads((src.parents[1]/'sdk/esp-sr-wakenet/wakenet-model.json').read_text());blob=(src.parents[1]/'sdk/esp-sr-wakenet/wakenet-two.bin').read_bytes()

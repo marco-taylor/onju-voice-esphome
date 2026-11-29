@@ -454,6 +454,12 @@ voice_assistant:
         id: onju_wakeword_recover
         reason: "va_error"
 
+select:
+  - platform: onju_wakenet
+    id: wakeword_detection_mode
+    name: "Wakeword Erkennungsmodus"
+    wakenet_id: wakenet
+
 number:
   - platform: onju_wakenet
     id: wakeword_sensitivity
@@ -525,6 +531,15 @@ button:
 
 text_sensor:
   - platform: template
+    name: "Wakeword Erkennungsmodus geladen"
+    entity_category: diagnostic
+    update_interval: 5s
+    lambda: |-
+      const int mode=id(wakenet).get_loaded_detection_mode();
+      if(mode<0)return {"Nicht bestätigt"};
+      return {mode==0?"Normal":"Aggressiv"};
+
+  - platform: template
     id: onju_boot_token
     name: "Neustart-Kennung"
     entity_category: diagnostic
@@ -532,6 +547,13 @@ text_sensor:
     update_interval: never
 
 binary_sensor:
+  - platform: template
+    name: "Erkennungsmodus Neustart erforderlich"
+    id: detection_mode_restart_required
+    entity_category: diagnostic
+    device_class: problem
+    lambda: return id(wakenet).is_detection_mode_restart_required();
+
   - platform: template
     name: VAD Neustart erforderlich
     id: vad_restart_required

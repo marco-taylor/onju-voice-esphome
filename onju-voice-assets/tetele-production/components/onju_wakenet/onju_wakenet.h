@@ -13,6 +13,7 @@
 #include <atomic>
 #include "early_flow.h"
 #include "sensitivity.h"
+#include "detection_mode.h"
 #include <functional>
 namespace esphome::onju_wakenet {
 class WakeNet final : public Component, public ota::OTAGlobalStateListener {
@@ -63,6 +64,10 @@ class WakeNet final : public Component, public ota::OTAGlobalStateListener {
   bool is_ha_available()const{return ha_session_.load()&1U;}
   bool is_handover_current()const{const uint32_t s=ha_session_.load();return (s&3U)==3U && (s&~3U)==handover_session_;}
   bool is_local_listening_healthy();
+  void set_detection_mode(int value){if(valid_detection_mode(value))mode_requested_=value;}
+  int get_detection_mode()const{return mode_requested_.load();}
+  int get_loaded_detection_mode()const{return mode_loaded_.load();}
+  bool is_detection_mode_restart_required()const{return detection_mode_restart_required(mode_requested_.load(),mode_loaded_.load());}
   void set_sensitivity(int value){sensitivity_requested_=value;}
   int get_sensitivity()const{return sensitivity_requested_.load();}
   void start();void stop();
@@ -108,6 +113,8 @@ class WakeNet final : public Component, public ota::OTAGlobalStateListener {
     std::atomic<uint32_t> ring_first{UINT32_MAX},ring_last{UINT32_MAX},ring_min{1000},ring_max{0},ring_samples{0};
     std::atomic<uint32_t> feed_live{0},fetch_live{0},feed_peak{0},fetch_peak{0},mismatch{0};
   } flow_diag_;
+  std::atomic<int> mode_requested_{0},mode_loaded_{-1};
+  int mode_boot_{0};
   std::atomic<int> sensitivity_requested_{50},sensitivity_applied_{-1};
   EarlyFlow early_flow_;
   void early_dump();

@@ -11,7 +11,7 @@ external_components:
   - source:
       type: local
       path: onju-voice-assets/tetele-production/components
-    components: [adf_pipeline, i2s_audio, microphone, onju_gain, onju_wakenet, voice_assistant, esp32_touch, onju_timer, onju_startup, onju_recovery, onju_http_compat, wifi, onju_identity, onju_update_metrics]
+    components: [adf_pipeline, i2s_audio, microphone, onju_gain, onju_wakenet, voice_assistant, esp32_touch, onju_timer, onju_startup, onju_recovery, onju_http_compat, wifi, onju_identity, onju_update_metrics, onju_native_selftest]
 
 esphome:
   name: "${name}"
@@ -98,9 +98,18 @@ wifi:
 network:
   enable_ipv6: true
 
+onju_native_selftest:
+  id: native_selftest
+
 api:
   reboot_timeout: 0s
   actions:
+    - action: native_selftest_start
+      then:
+        - lambda: id(native_selftest).start_test();
+    - action: native_selftest_arm_normal_boot
+      then:
+        - lambda: id(native_selftest).arm_normal_boot();
     - action: set_manual_microphone_gain
       variables:
         gain: float

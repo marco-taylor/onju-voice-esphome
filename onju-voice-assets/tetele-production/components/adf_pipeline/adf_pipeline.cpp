@@ -1,4 +1,7 @@
 #include "adf_pipeline.h"
+#ifdef USE_ONJU_NATIVE_SELFTEST
+#include "esphome/components/onju_native_selftest/guard.h"
+#endif
 
 #include "adf_pipeline_controller.h"
 #include "adf_audio_element.h"
@@ -51,12 +54,18 @@ void ADFPipeline::dump_element_configs(){
 }
 
 void ADFPipeline::restart() {
+#ifdef USE_ONJU_NATIVE_SELFTEST
+    if (esphome::onju_native_selftest::audio_blocked()) return;
+#endif
   esph_log_d(TAG, "Starting request, current state %s", LOG_STR_ARG(pipeline_state_to_string(this->state_)));
   this->requested_ = PipelineRequest::RESTARTING;
   return;
 }
 
 void ADFPipeline::start() {
+#ifdef USE_ONJU_NATIVE_SELFTEST
+    if (esphome::onju_native_selftest::audio_blocked()) return;
+#endif
   esph_log_d(TAG, "Starting request, current state %s", LOG_STR_ARG(pipeline_state_to_string(this->state_)));
   if( this->state_  == PipelineState::PAUSED ){
     this->requested_ = PipelineRequest::RESTARTING;

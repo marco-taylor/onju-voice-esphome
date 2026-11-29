@@ -1,4 +1,7 @@
 #include "esp_adf_microphone.h"
+#ifdef USE_ONJU_NATIVE_SELFTEST
+#include "esphome/components/onju_native_selftest/guard.h"
+#endif
 
 #ifdef USE_ESP_IDF
 
@@ -57,6 +60,9 @@ void ADFMicrophone::dump_config() {
 }
 
 void ADFMicrophone::start() {
+#ifdef USE_ONJU_NATIVE_SELFTEST
+    if (esphome::onju_native_selftest::audio_blocked()) return;
+#endif
   esph_log_d(TAG, "start request while ine state %d", this->state_);
   if ( this->state_ == microphone::STATE_RUNNING){
     return;

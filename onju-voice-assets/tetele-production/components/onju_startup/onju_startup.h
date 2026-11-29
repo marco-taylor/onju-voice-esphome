@@ -1,5 +1,8 @@
 #pragma once
 #include "esphome/core/component.h"
+#ifdef USE_ONJU_NATIVE_SELFTEST
+#include "esphome/components/onju_native_selftest/guard.h"
+#endif
 #include "esphome/core/log.h"
 #include "esphome/components/onju_wakenet/onju_wakenet.h"
 #include "esphome/components/adf_pipeline/microphone/esp_adf_microphone.h"
@@ -19,6 +22,9 @@ class WakeWordStartup : public Component {
   float get_setup_priority() const override { return setup_priority::LATE - 10; }
   void setup() override { this->armed_ = false; this->request_start("boot"); }
   void request_start(const char *reason) {
+#ifdef USE_ONJU_NATIVE_SELFTEST
+    if (esphome::onju_native_selftest::audio_blocked()) return;
+#endif
     // Called before TemplateSwitch optimistic publish as well: evaluate only later, in loop().
     if (this->armed_) return;
     this->diag_reason_ = reason;

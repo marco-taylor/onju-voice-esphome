@@ -1,4 +1,7 @@
 #include "voice_assistant.h"
+#ifdef USE_ONJU_NATIVE_SELFTEST
+#include "esphome/components/onju_native_selftest/guard.h"
+#endif
 #include "esphome/core/defines.h"
 
 #ifdef USE_VOICE_ASSISTANT
@@ -708,6 +711,9 @@ void VoiceAssistant::emit_error_(uint32_t run,const std::string &code,const std:
   this->error_trigger_.trigger(code,message);
 }
 void VoiceAssistant::request_start(bool continuous, bool silence_detection) {
+#ifdef USE_ONJU_NATIVE_SELFTEST
+    if (esphome::onju_native_selftest::audio_blocked()) return;
+#endif
   if (this->mic_source_->is_muted()) {
     ESP_LOGD(TAG, "VA start ignored: microphone muted");
     return;

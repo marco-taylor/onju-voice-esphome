@@ -1,4 +1,7 @@
 #include "onju_wakenet.h"
+#ifdef USE_ONJU_NATIVE_SELFTEST
+#include "esphome/components/onju_native_selftest/guard.h"
+#endif
 #include "esphome/core/log.h"
 #include "esphome/core/hal.h"
 #include "esp_heap_caps.h"
@@ -186,6 +189,9 @@ bool WakeNet::is_local_listening_healthy(){
     gen_operational_.load() && first_feed_done_.load() && !feed_done_.load() && source_->is_running() && can_listen_();
 }
 void WakeNet::start(){
+#ifdef USE_ONJU_NATIVE_SELFTEST
+    if (esphome::onju_native_selftest::audio_blocked()) return;
+#endif
   start_diag_.generation.fetch_add(1);start_diag_.trigger=next_diag_trigger_.exchange("OTHER");start_diag_.phase="START_ENTRY";start_diag_.error="NONE";
   diag("START_ENTRY",0,true);
   if(ota_blocked_.load()||!is_ready()||is_failed()||state_!=STOPPED||!is_enabled()||source_->is_muted()||!can_listen_()){diag("AFE_ERR_START_GUARD",(ota_blocked_.load()?1:0)|(!is_ready()?2:0)|(is_failed()?4:0)|(state_!=STOPPED?8:0)|(!is_enabled()?16:0)|(source_->is_muted()?32:0),true);return;}

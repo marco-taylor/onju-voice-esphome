@@ -70,7 +70,10 @@ class WakeNet final : public Component, public ota::OTAGlobalStateListener {
   bool is_detection_mode_restart_required()const{return detection_mode_restart_required(mode_requested_.load(),mode_loaded_.load());}
   void set_sensitivity(int value){sensitivity_requested_=value;}
   int get_sensitivity()const{return sensitivity_requested_.load();}
-  void start();void stop();
+  void start();void stop(const char *reason="external");
+  uint32_t get_generation()const{return start_diag_.generation.load();}
+  bool stop_owned(uint32_t generation,const char *reason){if(get_generation()!=generation)return false;stop(reason);return true;}
+  bool is_recovery_ready(uint32_t generation){return get_generation()==generation && is_local_listening_healthy() && gen_pcm_.load() && flow_diag_.generation.load()==generation && flow_diag_.feed_live.load()==1 && flow_diag_.fetch_live.load()==1 && flow_diag_.feed_success.load()>0 && flow_diag_.fetch_success.load()>0 && flow_diag_.mismatch.load()==0;}
   bool is_running()const{return state_!=STOPPED;}
   bool is_detecting_wake_word()const{return state_==LISTENING && accepting_.load();}
   uint32_t get_received_audio_bytes()const{return audio_bytes_.load();}

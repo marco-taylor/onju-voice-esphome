@@ -171,6 +171,9 @@ class VoiceAssistant final : public Component {
 
   void request_start(bool continuous, bool silence_detection);
   void request_stop();
+  uint32_t get_run_id() const { return this->run_id_; }
+  uint32_t get_run_source_generation() const { return this->run_source_generation_; }
+  uint32_t get_callback_run_id() const { return this->callback_run_id_; }
 
   void on_event(const api::VoiceAssistantEventResponse &msg);
   void on_audio(const api::VoiceAssistantAudio &msg);
@@ -268,6 +271,9 @@ class VoiceAssistant final : public Component {
   Trigger<std::string, std::string> error_trigger_;
   Trigger<> idle_trigger_;
 
+  uint32_t run_id_{0}, callback_run_id_{0}, run_source_generation_{0};
+  void emit_end_(uint32_t run);
+  void emit_error_(uint32_t run, const std::string &code, const std::string &message);
   Trigger<> client_connected_trigger_;
   Trigger<> client_disconnected_trigger_;
 

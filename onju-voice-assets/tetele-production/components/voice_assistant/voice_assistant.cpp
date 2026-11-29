@@ -282,8 +282,8 @@ void VoiceAssistant::handle_channel_stall_(size_t available, size_t available2) 
     this->audio_channel_stall_start_ = 0;
     this->signal_stop_();
     this->set_state_(State::STOP_MICROPHONE, State::IDLE);
-    this->defer([this]() {
-      this->error_trigger_.trigger("mic-channel-stalled", "A microphone channel stopped producing audio");
+    this->defer([this, run=this->run_id_]() {
+      this->emit_error_(run,"mic-channel-stalled", "A microphone channel stopped producing audio");
     });
   }
 }
@@ -380,7 +380,7 @@ void VoiceAssistant::loop() {
 
       if (this->api_client_ == nullptr || !this->api_client_->send_message(msg)) {
         ESP_LOGW(TAG, "Could not request start");
-        this->error_trigger_.trigger("not-connected", "Could not request start");
+        this->emit_error_(this->run_id_,"not-connected", "Could not request start");
         this->continuous_ = false;
         this->set_state_(State::IDLE, State::IDLE);
         break;
@@ -572,6 +572,7 @@ void VoiceAssistant::client_subscription(api::APIConnection *client, bool subscr
       return;
     }
     this->api_client_ = nullptr;
+    this->callback_run_id_=this->run_id_;
     this->client_disconnected_trigger_.trigger();
     return;
   }
@@ -640,7 +641,7 @@ void VoiceAssistant::set_state_(State state, State desired_state) {
 
 void VoiceAssistant::failed_to_start() {
   ESP_LOGE(TAG, "Failed to start server. See Home Assistant logs for more details.");
-  this->error_trigger_.trigger("failed-to-start", "Failed to start server. See Home Assistant logs for more details.");
+  this->emit_error_(this->run_id_,"failed-to-start", "Failed to start server. See Home Assistant logs for more details.");
   this->set_state_(State::STOP_MICROPHONE, State::IDLE);
 }
 
@@ -696,6 +697,16 @@ void VoiceAssistant::start_streaming(struct sockaddr_storage *addr, uint16_t por
   }
 }
 
+void VoiceAssistant::emit_end_(uint32_t run) {
+  this->callback_run_id_=run;
+  ESP_LOGI(TAG,"VA_RUN id=%u callback=end",unsigned(run));
+  this->end_trigger_.trigger();
+}
+void VoiceAssistant::emit_error_(uint32_t run,const std::string &code,const std::string &message) {
+  this->callback_run_id_=run;
+  ESP_LOGI(TAG,"VA_RUN id=%u callback=error code=%s",unsigned(run),code.c_str());
+  this->error_trigger_.trigger(code,message);
+}
 void VoiceAssistant::request_start(bool continuous, bool silence_detection) {
   if (this->mic_source_->is_muted()) {
     ESP_LOGD(TAG, "VA start ignored: microphone muted");
@@ -708,6 +719,11 @@ void VoiceAssistant::request_start(bool continuous, bool silence_detection) {
     return;
   }
   if (this->state_ == State::IDLE) {
+    ++this->run_id_;
+#ifdef USE_ONJU_WAKENET
+    this->run_source_generation_=this->onju_wakenet_?this->onju_wakenet_->get_generation():0;
+#endif
+    ESP_LOGI(TAG,"VA_RUN id=%u begin source=%u",unsigned(this->run_id_),unsigned(this->run_source_generation_));
     this->continuous_ = continuous;
     this->silence_detection_ = silence_detection;
 
@@ -941,7 +957,7 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
         // No TTS start event ("nevermind")
         this->set_state_(State::IDLE, State::IDLE);
       }
-      this->defer([this]() { this->end_trigger_.trigger(); });
+      this->defer([this, run=this->run_id_]() { this->emit_end_(run); });
       break;
     }
     case api::enums::VOICE_ASSISTANT_ERROR: {
@@ -959,9 +975,9 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
         return;
       } else if (code == "wake-provider-missing" || code == "wake-engine-missing") {
         // Wake word is not set up or not ready on Home Assistant so stop and do not retry until user starts again.
-        this->defer([this, code, message]() {
-          this->request_stop();
-          this->error_trigger_.trigger(code, message);
+        this->defer([this, code, message, run=this->run_id_]() {
+          if(run==this->run_id_)this->request_stop();
+          this->emit_error_(run,code,message);
         });
         return;
       }
@@ -970,7 +986,7 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
         this->signal_stop_();
         this->set_state_(State::STOP_MICROPHONE, State::IDLE);
       }
-      this->defer([this, code, message]() { this->error_trigger_.trigger(code, message); });
+      this->defer([this, code, message, run=this->run_id_]() { this->emit_error_(run,code,message); });
       break;
     }
     case api::enums::VOICE_ASSISTANT_TTS_STREAM_START: {
@@ -1110,7 +1126,7 @@ void VoiceAssistant::on_announce(const api::VoiceAssistantAnnounceRequest &msg) 
     }
 
     this->tts_end_trigger_.trigger(msg.media_id);
-    this->end_trigger_.trigger();
+    this->emit_end_(this->run_id_);
   }
 #endif
 }

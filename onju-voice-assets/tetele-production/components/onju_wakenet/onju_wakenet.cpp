@@ -197,7 +197,7 @@ void WakeNet::start(){
   stop_requested_=false;cancelled_=false;ready_=false;diag("READY_FALSE_NEW_START");done_=false;detected_id_=0;failed_=false;feed_done_=false;ring_->reset();state_=STARTING;diag("STATE_RESET");
   if(!task_.create(worker,"wn_afe_fetch",8192,this,3,false,1)){diag("AFE_ERR_WORKER_TASK",0,true);state_=STOPPED;status_momentary_error("task_alloc",1000);}else diag("AFE_WORKER_TASK_CREATED",reinterpret_cast<intptr_t>(task_.get_handle()));
 }
-void WakeNet::stop(){cancelled_=true;accepting_=false;stop_requested_=true;if(feed_signal_)xSemaphoreGive(feed_signal_);if(state_!=STOPPED)state_=STOPPING;}
+void WakeNet::stop(const char *reason){if(!cancelled_.exchange(true))ESP_LOGI(TAG,"STOP_REQUEST gen=%u reason=%s state=%d ready=%d",unsigned(get_generation()),reason,int(state_),int(ready_.load()));accepting_=false;stop_requested_=true;if(feed_signal_)xSemaphoreGive(feed_signal_);if(state_!=STOPPED)state_=STOPPING;}
 void WakeNet::loop(){
   // VAD publishes the persistent next-boot wish; NS still waits for native acknowledgement.
   if(vad_ack_pending_.exchange(false)&&vad_switch_)vad_switch_->publish_state(vad_requested_.load());
@@ -214,7 +214,7 @@ void WakeNet::loop(){
     if(!heap_stable_since_)heap_stable_since_=millis();
     if(uint32_t(millis()-heap_stable_since_)>=30000)heap_snapshot(3);
   }
-  if(!is_enabled()||source_->is_muted()||!can_listen_())stop();
+  if(!is_enabled()||source_->is_muted()||!can_listen_())stop("listening_permission");
   // Commit only on the mainloop: subscription callbacks and handover admission are serialized.
   const uint32_t pending=pending_detection_.exchange(0);
   if(pending){
@@ -462,7 +462,7 @@ cleanup:
   if(cfg)afe_config_free(cfg);
   if(models)esp_srmodel_deinit(models);
   self->flow_diag_.fetch_live--;
-  memory("AFE stopped");self->done_=true;vTaskSuspend(nullptr);
+  memory("AFE stopped");self->ready_=false;self->diag("AFE_CLEANUP_COMPLETE");self->done_=true;vTaskSuspend(nullptr);
 }
 void WakeNet::diag_ring(uint32_t free_bytes){
   // Sample before the original write/full decision; no extra ring query or history.

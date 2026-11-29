@@ -11,7 +11,7 @@ external_components:
   - source:
       type: local
       path: onju-voice-assets/tetele-production/components
-    components: [adf_pipeline, i2s_audio, microphone, onju_gain, onju_wakenet, voice_assistant, esp32_touch, onju_timer, onju_startup, onju_http_compat, wifi, onju_identity, onju_update_metrics]
+    components: [adf_pipeline, i2s_audio, microphone, onju_gain, onju_wakenet, voice_assistant, esp32_touch, onju_timer, onju_startup, onju_recovery, onju_http_compat, wifi, onju_identity, onju_update_metrics]
 
 esphome:
   name: "${name}"
@@ -228,7 +228,7 @@ onju_wakenet:
     microphone: onju_microphone
     gain_factor: 1
   can_listen: !lambda |-
-    id(wakenet).diag_context(id(va).diagnostic_state(), id(va).diagnostic_desired_state(), id(onju_out).state == media_player::MEDIA_PLAYER_STATE_PLAYING, id(onju_wakeword_recover).is_running(), id(use_wake_word).state, id(mute_switch).state || id(onju_microphone).get_mute_state());
+    id(wakenet).diag_context(id(va).diagnostic_state(), id(va).diagnostic_desired_state(), id(onju_out).state == media_player::MEDIA_PLAYER_STATE_PLAYING, id(onju_recovery_owner).is_busy(), id(use_wake_word).state, id(mute_switch).state || id(onju_microphone).get_mute_state());
     return id(use_wake_word).state && !id(mute_switch).state && !id(onju_microphone).get_mute_state() && !id(va).is_running();
   heap_context: !lambda |-
     return uint64_t(uint8_t(id(va).diagnostic_state()))
@@ -301,6 +301,17 @@ onju_wakenet:
               level: DEBUG
               format: "MUTE: wakeword ignored; microphone muted"
 
+onju_recovery:
+  id: onju_recovery_owner
+  wakenet: wakenet
+  microphone: onju_microphone
+  voice_assistant: va
+  allowed: !lambda return id(use_wake_word).state && !id(mute_switch).state && !id(onju_microphone).get_mute_state();
+  media_idle: !lambda return id(onju_out).state != media_player::MEDIA_PLAYER_STATE_PLAYING && id(onju_out).state != media_player::MEDIA_PLAYER_STATE_ANNOUNCING;
+  handover_idle: !lambda return !id(wakenet).get_wake_word_detected_trigger()->is_action_running();
+  on_recovered:
+    - script.execute: reset_led
+
 onju_startup:
   id: onju_wakeword_startup
   wakenet: wakenet
@@ -308,14 +319,14 @@ onju_startup:
   voice_assistant: va
   use_wake_word: use_wake_word
   hardware_mute: mute_switch
-  handover_idle: !lambda return !id(onju_wakeword_recover).is_running() && !id(wakenet).get_wake_word_detected_trigger()->is_action_running();
+  handover_idle: !lambda return !id(onju_recovery_owner).is_busy() && !id(wakenet).get_wake_word_detected_trigger()->is_action_running();
 
 onju_timer:
   id: onju_timers
   voice_assistant: va
   media_player: onju_out
   light: top_led
-  playback_allowed: !lambda return !id(onju_wakeword_recover).is_running();
+  playback_allowed: !lambda return !id(onju_recovery_owner).is_busy();
   on_refresh:
     - script.execute: reset_led
   on_recover:
@@ -383,21 +394,7 @@ voice_assistant:
               green: 100%
               effect: speaking
   on_end:
-    # HA run-end can arrive before deferred local TTS playback starts.
-    # Let VA finish its response before recovery is allowed to call VA.stop.
-    - wait_until:
-        condition:
-          not:
-            voice_assistant.is_running:
-    - wait_until:
-        condition:
-          not:
-            media_player.is_playing: onju_out
-        timeout: 30s
-    - script.execute: reset_led
-    - script.execute:
-        id: onju_wakeword_recover
-        reason: "va_end"
+    - lambda: id(onju_recovery_owner).request(id(va).get_callback_run_id(), onju_recovery::Recovery::END);
   on_timer_started:
     - lambda: id(onju_timers).timers_changed();
   on_timer_updated:
@@ -418,7 +415,7 @@ voice_assistant:
         then:
           - if:
               condition:
-                lambda: return id(wakenet).is_local_listening_healthy() && !id(onju_wakeword_recover).is_running() && !id(wakenet).get_wake_word_detected_trigger()->is_action_running();
+                lambda: return id(wakenet).is_local_listening_healthy() && !id(onju_recovery_owner).is_busy() && !id(wakenet).get_wake_word_detected_trigger()->is_action_running();
               then:
                 - logger.log: "HA reconnected; healthy local listening retained"
               else:
@@ -433,26 +430,27 @@ voice_assistant:
         then:
           - if:
               condition:
-                lambda: return id(wakenet).is_local_listening_healthy() && !id(onju_wakeword_recover).is_running() && !id(wakenet).get_wake_word_detected_trigger()->is_action_running();
+                lambda: return id(wakenet).is_local_listening_healthy() && !id(onju_recovery_owner).is_busy() && !id(wakenet).get_wake_word_detected_trigger()->is_action_running();
               then:
                 - logger.log: "HA disconnected; healthy local listening retained"
               else:
-                - voice_assistant.stop:
-                - onju_wakenet.stop:
-                - lambda: id(onju_wakeword_startup).request_start("ha_disconnected");
+                - lambda: |-
+                    if(!id(onju_recovery_owner).request(id(va).get_callback_run_id(), onju_recovery::Recovery::DISCONNECT) && !id(onju_recovery_owner).is_busy())
+                      id(onju_wakeword_startup).request_start("ha_disconnected");
   on_error:
-    - media_player.play_media: "${error_sound_url}"
-    - light.turn_on:
-        id: top_led
-        blue: 0%
-        red: 100%
-        green: 0%
-        effect: none
-    - delay: 1s
-    - script.execute: reset_led
-    - script.execute:
-        id: onju_wakeword_recover
-        reason: "va_error"
+    - if:
+        condition:
+          lambda: return id(onju_recovery_owner).request(id(va).get_callback_run_id(), onju_recovery::Recovery::ERROR);
+        then:
+          - media_player.play_media: "${error_sound_url}"
+          - light.turn_on:
+              id: top_led
+              blue: 0%
+              red: 100%
+              green: 0%
+              effect: none
+          - delay: 1s
+          - script.execute: reset_led
 
 select:
   - platform: onju_wakenet
@@ -772,86 +770,23 @@ script:
     then:
       - wait_until:
           condition:
-            lambda: return !id(va).is_running() && !id(onju_wakeword_recover).is_running() && !id(wakenet).get_wake_word_detected_trigger()->is_action_running() && ((id(wakenet).is_detecting_wake_word() && id(onju_microphone).is_running()) || (!id(wakenet).is_running() && id(onju_microphone).is_stopped()));
+            lambda: return !id(va).is_running() && !id(onju_recovery_owner).is_busy() && !id(wakenet).get_wake_word_detected_trigger()->is_action_running() && ((id(wakenet).is_detecting_wake_word() && id(onju_microphone).is_running()) || (!id(wakenet).is_running() && id(onju_microphone).is_stopped()));
           timeout: 5s
       - if:
           condition:
-            lambda: return !id(onju_microphone).get_mute_state() && !id(va).is_running() && !id(onju_wakeword_recover).is_running() && !id(wakenet).get_wake_word_detected_trigger()->is_action_running() && !id(wakenet).is_running() && id(onju_microphone).is_stopped() && id(use_wake_word).state && !id(mute_switch).state;
+            lambda: return !id(onju_microphone).get_mute_state() && !id(va).is_running() && !id(onju_recovery_owner).is_busy() && !id(wakenet).get_wake_word_detected_trigger()->is_action_running() && !id(wakenet).is_running() && id(onju_microphone).is_stopped() && id(use_wake_word).state && !id(mute_switch).state;
           then:
             - logger.log: "MUTE: unmute consumers released -> WakeNet START"
             - lambda: id(onju_wakeword_startup).request_start("unmute");
       - script.execute: reset_led
 
-  # One bounded handover/END/ERROR cleanup; never starts a second VA.
+  # Non-VA handover/timer failures join the same generation-aware owner.
   - id: onju_wakeword_recover
     mode: single
     parameters:
       reason: string
     then:
-      - logger.log:
-          format: "RECOVERY begin reason=%s"
-          args: ["reason.c_str()"]
-      - if:
-          condition:
-            lambda: return id(wakenet).is_running() && id(onju_microphone).is_running() && !id(va).is_running() && (id(onju_out).state != media_player::MEDIA_PLAYER_STATE_PLAYING);
-          then:
-            - logger.log: "RECOVERY WakeNet already running; no duplicate start"
-          else:
-            - wait_until:
-                condition:
-                  not:
-                    media_player.is_playing: onju_out
-                timeout: 10s
-            - if:
-                condition: media_player.is_playing
-                then:
-                  - logger.log:
-                      level: ERROR
-                      format: "RECOVERY playback timeout; stopping incomplete playback"
-                  - media_player.stop: onju_out
-            - voice_assistant.stop:
-            - wait_until:
-                condition:
-                  not:
-                    voice_assistant.is_running:
-                timeout: 5s
-            - if:
-                condition:
-                  not:
-                    voice_assistant.is_running:
-                then:
-                  - onju_wakenet.stop:
-                  - wait_until:
-                      condition:
-                        not:
-                          lambda: return id(wakenet).is_running();
-                      timeout: 5s
-                  - if:
-                      condition:
-                        lambda: return !id(wakenet).is_running() && !id(onju_microphone).is_stopped();
-                      then:
-                        - lambda: |-
-                            ESP_LOGW("onju.handover", "RECOVERY stale microphone after consumers stopped; stopping");
-                            id(onju_microphone).stop();
-                  - wait_until:
-                      condition:
-                        lambda: return id(onju_microphone).is_stopped();
-                      timeout: 5s
-                  - if:
-                      condition:
-                        lambda: return !id(va).is_running() && !id(wakenet).is_running() && id(onju_microphone).is_stopped() && (id(onju_out).state != media_player::MEDIA_PLAYER_STATE_PLAYING) && id(use_wake_word).state && !id(mute_switch).state;
-                      then:
-                        - logger.log: "RECOVERY consumers released -> WakeNet START"
-                        - lambda: id(wakenet).diag_trigger(reason.c_str());
-                        - onju_wakenet.start:
-                      else:
-                        - logger.log:
-                            level: ERROR
-                            format: "RECOVERY not safe/allowed to restart WakeNet; no forced restart"
-                else:
-                  - logger.log:
-                      level: ERROR
-                      format: "RECOVERY VA stop timeout; no competing microphone start"
+      - lambda: id(onju_recovery_owner).request_local(reason.c_str());
 
   - id: reset_led
     then:

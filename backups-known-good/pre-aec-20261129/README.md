@@ -45,3 +45,13 @@ The clean() A/B result remains INCONCLUSIVE. No third native test is authorized.
 No device-specific secrets, private logs, HA credentials or Wi-Fi credentials are
 part of this backup. Models/SDK remain pinned by the existing bootstrap metadata;
 no ESP-SR upgrade is implied. Existing main, releases and Known-Good tags are kept.
+
+## Current HA configuration references
+
+The current HA template-number and category config entries, the current combined
+VAD/detection-mode restart notification automation, and the unchanged local
+category extension are included under ./backups-known-good/pre-aec-20261129/ha/.
+Device IDs are replaced by ONJU_DEVICE_ID. These are restoration references,
+not files to overwrite blindly into a running HA instance. Existing helper
+entities referenced by the automation must be retained/recreated by their names.
+The exact archived app is unchanged by this metadata-completeness addition.

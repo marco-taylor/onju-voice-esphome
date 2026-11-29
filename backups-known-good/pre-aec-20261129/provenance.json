@@ -1,0 +1,26 @@
+{
+  "source_commit": "ba7f4910d42a2ff8338033e7b1547b386a7505e2",
+  "esp_sr_commit": "bb552f1a559396a17681299cb3e199a0f1a4520a",
+  "esp_sr": "2.6.2",
+  "idf": "5.5.6",
+  "esphome": "2026.10.2",
+  "artifact_hashes": {
+    "onju.application.bin": "1d39aba1b316c5731013754bd8f007a5f77f623308a786a46f0a4685b9d03c7a",
+    "firmware.elf": "38bfaf41579ae48a7533843f48268aa19942f961acbf916fccc3995fea6dac8a",
+    "partition-table.bin": "1a0727f7935aff03694457fb7f5c76e289a7b0f71017b8c649e4ae9e4034028f",
+    "build_info.json": "f936cd8383ddc0c256dd6aa10d9e62c49f045680d35263f65c35ee84762f3db5",
+    "build-verification.json": "5889323a2f978bd3c3c9400e7d743efa2d582189819c4be61bda7d996de3d85e"
+  },
+  "last_verified_settings": {
+    "sensitivity": 50,
+    "detection_mode": "Aggressiv",
+    "manual_gain": 4,
+    "auto_gain": false
+  },
+  "normal_boot_permission_required": true,
+  "normal_boot_permission_already_set_on_existing_device": true,
+  "device_flash_read_back": false,
+  "aec_enabled": false,
+  "clean_ab_result": "INCONCLUSIVE",
+  "not_release": true
+}
